@@ -1,4 +1,3 @@
-# Environment & Secrets (Never commit .env or secrets)
 .env
 .env.*
 !.env.example
@@ -7,8 +6,6 @@
 key.properties
 google-services.json
 GoogleService-Info.plist
-
-# Node / Backend
 node_modules/
 npm-debug.log*
 yarn-debug.log*
@@ -19,9 +16,8 @@ pids/
 *.seed
 *.pid.lock
 numlab-backend/src/generated/prisma
-
-# Flutter / Dart
 .dart_tool/
+audits/
 .flutter-plugins
 .flutter-plugins-dependencies
 .packages
@@ -45,8 +41,6 @@ android/app/release
 *.ipa
 app.*.symbols
 app.*.map.json
-
-# IDE & OS Files
 .idea/
 *.iml
 *.ipr
@@ -56,36 +50,14 @@ app.*.map.json
 Thumbs.db
 ehthumbs.db
 [Dd]esktop.ini
-
-# Temp & Scratch Files
 scratch/
 tmp/
 /reports/
 numlab-backend/reports/
 *.log
 logs/
-
-# Local AI Session Memory, Instructions & Reference Documentation
-MEMORY.md
-memory.md
-FRONTEND_MEMORY.md
-*MEMORY.md
-*memory.md
-AGENTS.md
-AI_INSTRUCTIONS.md
-skills-lock.json
-resume_analysis/
-personal_notes/
-.agents/
-.codex/
-.claude/
-.windsurf/
-graphify-out/
-.graphify*
-
-# Local Reference & Planning Documentation
-API_SPEC.md
-ARCHITECTURE.md
-PROJECT_BLUEPRINT.md
-FRONTEND_PLAN.md
-FRONTEND_RULES.md
+*.bak
+*.orig
+*.rej
+*.patch
+*.diff
