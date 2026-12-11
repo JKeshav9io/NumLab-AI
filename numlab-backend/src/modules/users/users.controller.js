@@ -3,7 +3,7 @@
 const userRepository = require('../../db/repositories/userRepository');
 const solverRunRepository = require('../../db/repositories/solverRunRepository');
 const { sanitizeUser } = require('../auth/auth.service');
-const { validateHistoryQuery, validateRunIdParam } = require('./users.validator');
+const { validateHistoryQuery, validateRunIdParam, validateNameUpdate } = require('./users.validator');
 const { sendSuccess } = require('../../common/utils');
 const { AppError, errorCodes } = require('../../common/errors');
 
@@ -60,8 +60,15 @@ async function getRunById(req, res) {
   return sendSuccess(res, { run }, req.id, 200);
 }
 
+async function updateName(req, res) {
+  const { name } = validateNameUpdate(req.body);
+  const user = await userRepository.updateName(req.user.id, name);
+  return sendSuccess(res, sanitizeUser(user), req.id, 200);
+}
+
 module.exports = {
   getMe,
   getHistory,
   getRunById,
+  updateName,
 };

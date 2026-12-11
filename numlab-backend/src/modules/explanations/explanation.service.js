@@ -6,6 +6,7 @@ const { checkAiCallQuota } = require('../../common/middleware/rateLimiter');
 const aiExplanationRepository = require('../../db/repositories/aiExplanationRepository');
 const { buildExplainMessages } = require('./promptBuilder');
 const { requestAiExplanation } = require('./openAiCompatibleClient');
+const { streamAiExplanation } = require('./streamAiExplanation');
 
 // Named tuning constants
 const CACHE_TTL_DAYS = 30;
@@ -21,7 +22,7 @@ const CACHE_TTL_MS = CACHE_TTL_DAYS * 24 * 60 * 60 * 1000;
  * @param {string} [params.clientIp] - Client IP for cost-aware rate limiting
  * @returns {Promise<Object>}
  */
-async function explainSolverResult(params) {
+async function explainSolverResult(params, streamOptions) {
   const {
     solverResult,
     focus = 'steps',
@@ -43,6 +44,7 @@ async function explainSolverResult(params) {
     const cachedExplanation = await aiExplanationRepository.findByPromptHash(promptHash);
 
     if (cachedExplanation && cachedExplanation.responseText) {
+      await streamOptions?.onDelta?.(cachedExplanation.responseText);
       logger.info(
         { promptHash, focus, method: solverResult?.method },
         'AI explanation cache HIT — returning stored response'
@@ -81,7 +83,9 @@ async function explainSolverResult(params) {
     focus,
     includeGraphSummary,
   });
-  const providerResult = await requestAiExplanation(messages);
+  const providerResult = streamOptions
+    ? await streamAiExplanation(messages, streamOptions)
+    : await requestAiExplanation(messages);
 
   // 5. Asynchronous, non-blocking cache persistence
   const expiresAt = new Date(Date.now() + CACHE_TTL_MS);

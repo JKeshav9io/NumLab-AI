@@ -110,6 +110,7 @@ function buildTabularGraphData(points, targetX, derivative, stencilPoints) {
     stencilPoints: stencilPoints.map(roundPoint),
     derivativePoint: {
       x: round(targetX),
+      y: points.find((point) => Math.abs(point.x - targetX) <= POINT_MATCH_TOLERANCE)?.y,
       derivative: round(derivative),
     },
   };
@@ -125,10 +126,12 @@ function buildFunctionGraphData(compiled, targetX, h, pointCount = DEFAULT_GRAPH
   for (let index = 0; index <= pointCount; index++) {
     const x = index === pointCount ? maxX : minX + step * index;
 
-    points.push({
-      x: round(x),
-      y: round(evaluateAt(compiled, { x })),
-    });
+    try {
+      points.push({ x: round(x), y: round(evaluateAt(compiled, { x })) });
+    } catch (error) {
+      if (error.code !== 'EVAL_FAILED') throw error;
+      points.push({ x: round(x), y: null });
+    }
   }
 
   return points;

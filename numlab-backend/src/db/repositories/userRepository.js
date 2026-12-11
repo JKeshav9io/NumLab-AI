@@ -119,9 +119,26 @@ async function softDeleteUser(id) {
   }
 }
 
+/** Updates only the authenticated active user's display name. */
+async function updateName(id, name) {
+  try {
+    return await prisma.user.update({
+      where: { id, deletedAt: null },
+      data: { name },
+    });
+  } catch (error) {
+    if (error.code === 'P2025') {
+      throw new AppError('User not found', 404, errorCodes.NOT_FOUND);
+    }
+    logger.error({ err: error, id }, 'Failed to update user name');
+    throw new AppError('Failed to update user name', 500, errorCodes.DATABASE_ERROR);
+  }
+}
+
 module.exports = {
   createUser,
   findByEmail,
   findById,
   softDeleteUser,
+  updateName,
 };

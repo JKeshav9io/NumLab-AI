@@ -97,7 +97,7 @@ function solveBisection(params) {
   const warnings = [];
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
-    const c = (a + b) / 2;
+    const c = a / 2 + b / 2;
     const fC = evaluateAt(compiled, { x: c });
     const error = Math.abs(b - a) / 2;
     const exactRoot = fC === 0;

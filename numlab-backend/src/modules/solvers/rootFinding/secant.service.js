@@ -8,8 +8,6 @@ const {
   round,
 } = require('./rootFinding.utils');
 
-const DENOMINATOR_NEAR_ZERO_THRESHOLD = 1e-12;
-
 function solveSecant(params) {
   const start = Date.now();
   const {
@@ -34,13 +32,20 @@ function solveSecant(params) {
   const warnings = [];
   let x0 = firstGuess;
   let x1 = secondGuess;
+  const residualScale = Math.max(1, Math.abs(evaluateAt(f, { x: x0 })), Math.abs(evaluateAt(f, { x: x1 })));
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     const fX0 = evaluateAt(f, { x: x0 });
     const fX1 = evaluateAt(f, { x: x1 });
     const denominator = fX1 - fX0;
 
-    if (Math.abs(denominator) < DENOMINATOR_NEAR_ZERO_THRESHOLD) {
+    if (fX0 === 0 || fX1 === 0) {
+      return buildMethodResult({ status: 'converged', input, iterations,
+        finalAnswer: { root: round(fX1 === 0 ? x1 : x0), functionValue: 0, iterationsUsed: iterations.length, converged: true, reason: 'Exact root found' },
+        includeExplanation, includeGraphData, f, graphMin: Math.min(firstGuess, secondGuess) - 2, graphMax: Math.max(firstGuess, secondGuess) + 2, warnings, start });
+    }
+
+    if (Math.abs(denominator) <= Number.EPSILON * Math.max(Math.abs(fX0), Math.abs(fX1))) {
       warnings.push('Secant denominator is near zero; method cannot continue safely');
       return buildMethodResult({
         status: 'failed',
@@ -64,14 +69,21 @@ function solveSecant(params) {
     }
 
     const xNext = x1 - fX1 * (x1 - x0) / denominator;
+    if (!Number.isFinite(xNext)) {
+      warnings.push('Secant produced a non-finite iterate');
+      return buildMethodResult({ status: 'diverged', input, iterations,
+        finalAnswer: { root: round(x1), functionValue: round(fX1), iterationsUsed: iterations.length, converged: false, reason: 'Non-finite iterate' },
+        includeExplanation, includeGraphData: false, f, warnings, start });
+    }
     const error = Math.abs(xNext - x1);
-    const toleranceReached = error <= tolerance;
-    const exactRoot = fX1 === 0;
+    const nextFunctionValue = evaluateAt(f, { x: xNext });
+    const toleranceReached = error <= tolerance && Math.abs(nextFunctionValue) <= tolerance * residualScale;
+    const exactRoot = nextFunctionValue === 0;
     const decision = exactRoot
       ? 'Exact root found, stop'
       : toleranceReached
         ? `Error ${round(error)} <= tolerance ${tolerance}, stop`
-        : `Error ${round(error)} > tolerance ${tolerance}, continue`;
+        : 'Step or residual tolerance not reached, continue';
 
     iterations.push({
       iteration,
@@ -80,6 +92,7 @@ function solveSecant(params) {
       fX0: round(fX0),
       fX1: round(fX1),
       xNext: round(xNext),
+      residual: Math.abs(nextFunctionValue),
       formulaTemplate: 'x_next = x1 - f(x1) * (x1 - x0) / (f(x1) - f(x0))',
       substitution: `x_next = ${round(x1)} - ${round(fX1)} * (${round(x1)} - ${round(x0)}) / (${round(fX1)} - ${round(fX0)}) = ${round(xNext)}`,
       error: round(error),
@@ -88,14 +101,14 @@ function solveSecant(params) {
     });
 
     if (exactRoot || toleranceReached) {
-      const finalFunctionValue = exactRoot ? fX1 : evaluateAt(f, { x: xNext });
+      const finalFunctionValue = nextFunctionValue;
       const reason = exactRoot ? 'Exact root found' : 'Tolerance reached';
       return buildMethodResult({
         status: 'converged',
         input,
         iterations,
         finalAnswer: {
-          root: round(exactRoot ? x1 : xNext),
+          root: round(xNext),
           functionValue: round(finalFunctionValue),
           iterationsUsed: iteration,
           converged: true,

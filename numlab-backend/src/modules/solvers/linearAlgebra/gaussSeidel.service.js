@@ -8,6 +8,7 @@ const {
   isDiagonallyDominant,
   maxAbsDifference,
   residualVector,
+  verifySolution,
   round,
   roundMatrix,
   roundVector,
@@ -46,7 +47,7 @@ function solveGaussSeidel(params) {
     warnings.push('Matrix is not diagonally dominant; convergence is not guaranteed');
   }
 
-const DIVERGENCE_THRESHOLD = 1e15;
+  const DIVERGENCE_THRESHOLD = 1e15 * Math.max(1, ...constants.map((value, row) => Math.abs(value / matrix[row][row])), ...(initialGuess || []).map(Math.abs));
 
   let current = initialGuess ? initialGuess.slice() : Array(n).fill(0);
 
@@ -101,7 +102,8 @@ const DIVERGENCE_THRESHOLD = 1e15;
       });
     }
 
-    const toleranceReached = error <= tolerance;
+    const verification = verifySolution(matrix, constants, current);
+    const toleranceReached = error <= tolerance && verification.scaledResidualNorm <= tolerance;
 
     iterations.push({
       iteration,
@@ -109,10 +111,12 @@ const DIVERGENCE_THRESHOLD = 1e15;
       current: roundVector(current),
       formulas,
       error: round(error),
+      residualNorm: verification.residualNorm,
+      scaledResidualNorm: verification.scaledResidualNorm,
       tolerance,
       decision: toleranceReached
         ? `Error ${round(error)} <= tolerance ${tolerance}, stop`
-        : `Error ${round(error)} > tolerance ${tolerance}, continue`,
+        : 'Step or residual tolerance not reached, continue',
     });
 
     if (toleranceReached) {
@@ -170,6 +174,7 @@ function buildIterativeResult({
     finalAnswer: {
       solution: roundVector(solution),
       residuals: residualVector(matrix, constants, solution),
+      verification: verifySolution(matrix, constants, solution),
       variables: buildVariableMap(solution),
       iterationsUsed: iterations.length,
       converged: status === 'converged',

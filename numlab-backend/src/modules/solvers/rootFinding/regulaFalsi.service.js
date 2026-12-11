@@ -31,6 +31,7 @@ function solveRegulaFalsi(params) {
   const f = compileExpression(equation);
   const initialFA = evaluateAt(f, { x: lowerBound });
   const initialFB = evaluateAt(f, { x: upperBound });
+  const residualScale = Math.max(1, Math.abs(initialFA), Math.abs(initialFB));
 
   if (initialFA === 0 || initialFB === 0) {
     const root = initialFA === 0 ? lowerBound : upperBound;
@@ -79,11 +80,14 @@ function solveRegulaFalsi(params) {
   const warnings = [];
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
-    const c = (a * fB - b * fA) / (fB - fA);
+    const scale = Math.max(Math.abs(fA), Math.abs(fB));
+    const scaledA = fA / scale;
+    const scaledB = fB / scale;
+    const c = a * (scaledB / (scaledB - scaledA)) - b * (scaledA / (scaledB - scaledA));
     const fC = evaluateAt(f, { x: c });
     const error = previousC === null ? Math.abs(b - a) : Math.abs(c - previousC);
     const exactRoot = fC === 0;
-    const toleranceReached = Math.abs(fC) <= tolerance || (previousC !== null && error <= tolerance);
+    const toleranceReached = Math.abs(fC) <= tolerance * residualScale && (previousC === null || error <= tolerance);
     const nextInterval = Math.sign(fA) !== Math.sign(fC) ? '[a, c]' : '[c, b]';
     const decision = exactRoot
       ? 'Exact root found, stop'

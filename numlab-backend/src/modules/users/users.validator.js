@@ -12,6 +12,14 @@ const runIdParamSchema = Joi.object({
   runId: Joi.string().guid({ version: ['uuidv4', 'uuidv5', 'uuidv1', 'uuidv3'] }).required(),
 });
 
+const nameUpdateSchema = Joi.object({
+  name: Joi.string().trim().min(1).max(100).required(),
+}).required();
+
+function validateNameUpdate(body) {
+  return validate(nameUpdateSchema, body);
+}
+
 function validateHistoryQuery(query) {
   return validate(historyQuerySchema, query, {
     message: 'Invalid pagination query parameters',
@@ -31,4 +39,5 @@ function validateRunIdParam(params) {
 module.exports = {
   validateHistoryQuery,
   validateRunIdParam,
+  validateNameUpdate,
 };

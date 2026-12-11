@@ -214,6 +214,7 @@ function sanitizeUser(user) {
   return {
     id: user.id,
     email: user.email,
+    name: user.name?.trim() || user.email.split('@')[0],
     emailVerified: user.emailVerified,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt,

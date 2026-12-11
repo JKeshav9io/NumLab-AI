@@ -10,5 +10,6 @@ const router = express.Router();
 router.use(optionalAuthenticate);
 
 router.post('/', asyncHandler(explanationsController.explain));
+router.post('/stream', asyncHandler(explanationsController.stream));
 
 module.exports = router;

@@ -34,7 +34,7 @@ function evaluateAt(compiled, scope) {
   }
 }
 
-function numericalDerivative(compiled, x, h = 1e-7) {
+function numericalDerivative(compiled, x, h = Math.cbrt(Number.EPSILON) * Math.max(1, Math.abs(x))) {
   const forward = evaluateAt(compiled, { x: x + h });
   const backward = evaluateAt(compiled, { x: x - h });
 

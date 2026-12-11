@@ -14,8 +14,9 @@ async function startServer() {
 
     const app = createApp();
 
-    const server = app.listen(env.PORT, () => {
-      logger.info(`NumLab API running on port ${env.PORT} [${env.NODE_ENV}]`);
+    // Accept IPv4 connections from physical devices on the local network.
+    const server = app.listen(env.PORT, '0.0.0.0', () => {
+      logger.info(`NumLab API running on 0.0.0.0:${env.PORT} [${env.NODE_ENV}]`);
     });
 
     let isShuttingDown = false;

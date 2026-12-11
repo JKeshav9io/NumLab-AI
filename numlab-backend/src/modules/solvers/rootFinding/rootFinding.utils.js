@@ -9,14 +9,17 @@ function buildFunctionGraphData(compiled, minX, maxX, pointCount = DEFAULT_GRAPH
   const points = [];
   const start = minX === maxX ? minX - 1 : minX;
   const end = minX === maxX ? maxX + 1 : maxX;
-  const step = (end - start) / pointCount;
 
   for (let i = 0; i <= pointCount; i++) {
-    const x = i === pointCount ? end : start + step * i;
-    points.push({
-      x: round(x),
-      y: round(evaluateAt(compiled, { x })),
-    });
+    const fraction = i / pointCount;
+    const x = i === pointCount ? end : start * (1 - fraction) + end * fraction;
+    try {
+      points.push({ x: round(x), y: round(evaluateAt(compiled, { x })) });
+    } catch (error) {
+      // Plotting outside the domain must not invalidate a valid calculation.
+      if (error.code !== 'EVAL_FAILED') throw error;
+      points.push({ x: round(x), y: null });
+    }
   }
 
   return points;
@@ -45,7 +48,7 @@ function buildResult({ method, status, input, iterations, finalAnswer, explanati
     status,
     input,
     iterations,
-    finalAnswer,
+    finalAnswer: { ...finalAnswer, residual: Math.abs(finalAnswer.functionValue) },
     explanation,
     graphData,
     warnings,
