@@ -18,6 +18,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     required LogoutUseCase logoutUseCase,
     required LogoutAllUseCase logoutAllUseCase,
     required GetCurrentUserUseCase getCurrentUserUseCase,
+    UpdateUserNameUseCase? updateUserNameUseCase,
     void Function()? onSessionStarted,
   }) : _secureStorageService = secureStorageService,
        _loginUseCase = loginUseCase,
@@ -26,6 +27,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
        _logoutUseCase = logoutUseCase,
        _logoutAllUseCase = logoutAllUseCase,
        _getCurrentUserUseCase = getCurrentUserUseCase,
+       _updateUserNameUseCase = updateUserNameUseCase,
        _onSessionStarted = onSessionStarted,
        super(const AuthInitial()) {
     on<AuthInitializeRequested>(_onInitializeRequested);
@@ -36,6 +38,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     on<AuthSessionRefreshRequested>(_onSessionRefreshRequested);
     on<AuthGetCurrentUserRequested>(_onGetCurrentUserRequested);
     on<AuthSessionRevoked>(_onSessionRevoked);
+    on<AuthNameUpdateRequested>(_onNameUpdateRequested);
   }
 
   final SecureStorageService _secureStorageService;
@@ -45,9 +48,21 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
   final LogoutUseCase _logoutUseCase;
   final LogoutAllUseCase _logoutAllUseCase;
   final GetCurrentUserUseCase _getCurrentUserUseCase;
+  final UpdateUserNameUseCase? _updateUserNameUseCase;
   final void Function()? _onSessionStarted;
 
   Future<Either<Failure, User>>? _inFlightCurrentUserFuture;
+  int _sessionGeneration = 0;
+  int _profileRevision = 0;
+
+  void _invalidateSession() {
+    _sessionGeneration++;
+    _profileRevision++;
+    _inFlightCurrentUserFuture = null;
+  }
+
+  bool _owns(int generation, Emitter<AuthState> emit) =>
+      !isClosed && !emit.isDone && generation == _sessionGeneration;
 
   Future<Either<Failure, User>> _fetchCurrentUserSingleFlight() {
     final activeFuture = _inFlightCurrentUserFuture;
@@ -57,7 +72,9 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     final future = _getCurrentUserUseCase();
     _inFlightCurrentUserFuture = future;
     return future.whenComplete(() {
-      _inFlightCurrentUserFuture = null;
+      if (identical(_inFlightCurrentUserFuture, future)) {
+        _inFlightCurrentUserFuture = null;
+      }
     });
   }
 
@@ -70,13 +87,16 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     }
     emit(const AuthLoading());
 
+    final generation = _sessionGeneration;
     final hasRefreshToken = await _secureStorageService.hasRefreshToken();
+    if (!_owns(generation, emit)) return;
     if (!hasRefreshToken) {
       emit(const AuthUnauthenticated());
       return;
     }
 
     final userResult = await _fetchCurrentUserSingleFlight();
+    if (!_owns(generation, emit)) return;
     await userResult.fold(
       (failure) async {
         if (failure is AuthFailure) {
@@ -96,12 +116,15 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthLoginRequested event,
     Emitter<AuthState> emit,
   ) async {
+    _invalidateSession();
+    final generation = _sessionGeneration;
     emit(const AuthLoading());
 
     final result = await _loginUseCase(
       email: event.email,
       password: event.password,
     );
+    if (!_owns(generation, emit)) return;
 
     await result.fold(
       (failure) async {
@@ -109,6 +132,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       },
       (authResult) async {
         if (!await _saveTokens(authResult.tokens, emit)) return;
+        if (!_owns(generation, emit)) return;
         emit(AuthAuthenticated(user: authResult.user));
       },
     );
@@ -118,12 +142,15 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthRegisterRequested event,
     Emitter<AuthState> emit,
   ) async {
+    _invalidateSession();
+    final generation = _sessionGeneration;
     emit(const AuthLoading());
 
     final result = await _registerUseCase(
       email: event.email,
       password: event.password,
     );
+    if (!_owns(generation, emit)) return;
 
     await result.fold(
       (failure) async {
@@ -131,6 +158,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       },
       (authResult) async {
         if (!await _saveTokens(authResult.tokens, emit)) return;
+        if (!_owns(generation, emit)) return;
         emit(AuthAuthenticated(user: authResult.user));
       },
     );
@@ -140,14 +168,19 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthLogoutRequested event,
     Emitter<AuthState> emit,
   ) async {
+    _invalidateSession();
+    final generation = _sessionGeneration;
     emit(const AuthLoading());
 
     final refreshToken = await _secureStorageService.getRefreshToken();
+    if (!_owns(generation, emit)) return;
     if (refreshToken != null && refreshToken.isNotEmpty) {
       await _logoutUseCase(refreshToken: refreshToken);
     }
 
+    if (!_owns(generation, emit)) return;
     await _secureStorageService.clearTokens();
+    if (!_owns(generation, emit)) return;
     emit(const AuthUnauthenticated());
   }
 
@@ -155,12 +188,17 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthLogoutAllRequested event,
     Emitter<AuthState> emit,
   ) async {
+    _invalidateSession();
+    final generation = _sessionGeneration;
     emit(const AuthLoading());
 
     final accessToken = await _secureStorageService.getAccessToken();
+    if (!_owns(generation, emit)) return;
     await _logoutAllUseCase(accessToken: accessToken);
 
+    if (!_owns(generation, emit)) return;
     await _secureStorageService.clearTokens();
+    if (!_owns(generation, emit)) return;
     emit(const AuthUnauthenticated());
   }
 
@@ -168,9 +206,12 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthSessionRefreshRequested event,
     Emitter<AuthState> emit,
   ) async {
+    _invalidateSession();
+    final generation = _sessionGeneration;
     emit(const AuthLoading());
 
     final refreshToken = await _secureStorageService.getRefreshToken();
+    if (!_owns(generation, emit)) return;
     if (refreshToken == null || refreshToken.isEmpty) {
       await _secureStorageService.clearTokens();
       emit(const AuthUnauthenticated());
@@ -180,6 +221,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     final tokenResult = await _refreshTokenUseCase(
       refreshToken: refreshToken,
     );
+    if (!_owns(generation, emit)) return;
 
     await tokenResult.fold(
       (failure) async {
@@ -192,8 +234,10 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       },
       (token) async {
         if (!await _saveTokens(token, emit)) return;
+        if (!_owns(generation, emit)) return;
 
         final userResult = await _fetchCurrentUserSingleFlight();
+        if (!_owns(generation, emit)) return;
         userResult.fold(
           (failure) {
             emit(AuthError(failure: failure));
@@ -213,9 +257,13 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     if (state is AuthLoading && _inFlightCurrentUserFuture == null) {
       return;
     }
+    if (state case AuthAuthenticated(isUpdatingName: true)) return;
+    final generation = _sessionGeneration;
+    final revision = _profileRevision;
     emit(const AuthLoading());
 
     final userResult = await _fetchCurrentUserSingleFlight();
+    if (!_owns(generation, emit) || revision != _profileRevision) return;
     await userResult.fold(
       (failure) async {
         if (failure is AuthFailure) {
@@ -250,7 +298,72 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthSessionRevoked event,
     Emitter<AuthState> emit,
   ) async {
+    _invalidateSession();
+    final generation = _sessionGeneration;
     await _secureStorageService.clearTokens();
+    if (!_owns(generation, emit)) return;
     emit(const AuthUnauthenticated());
+  }
+
+  Future<void> _onNameUpdateRequested(
+    AuthNameUpdateRequested event,
+    Emitter<AuthState> emit,
+  ) async {
+    final before = state;
+    final update = _updateUserNameUseCase;
+    if (before is! AuthAuthenticated ||
+        before.isUpdatingName ||
+        update == null) {
+      return;
+    }
+    final name = event.name.trim();
+    if (name.isEmpty || name.length > 100 || name == before.user.displayName) {
+      return;
+    }
+    final generation = _sessionGeneration;
+    final revision = ++_profileRevision;
+    _inFlightCurrentUserFuture = null;
+    emit(
+      AuthAuthenticated(
+        user: before.user,
+        isUpdatingName: true,
+        nameUpdateRevision: before.nameUpdateRevision,
+      ),
+    );
+    final result = await update(name);
+    if (!_owns(generation, emit) || revision != _profileRevision) return;
+    final current = state;
+    if (current is! AuthAuthenticated || current.user.id != before.user.id) {
+      return;
+    }
+    result.fold(
+      (failure) => emit(
+        AuthAuthenticated(
+          user: current.user,
+          nameUpdateFailure: failure,
+          nameUpdateRevision: current.nameUpdateRevision,
+        ),
+      ),
+      (user) {
+        if (user.id != current.user.id) {
+          emit(
+            AuthAuthenticated(
+              user: current.user,
+              nameUpdateFailure: const ServerFailure(
+                message: 'Unable to update your name. Please retry.',
+              ),
+              nameUpdateRevision: current.nameUpdateRevision,
+            ),
+          );
+          return;
+        }
+        emit(
+          AuthAuthenticated(
+            user: user,
+            nameUpdateRevision: current.nameUpdateRevision + 1,
+          ),
+        );
+      },
+    );
   }
 }

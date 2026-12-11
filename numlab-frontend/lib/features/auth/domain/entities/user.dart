@@ -9,6 +9,7 @@ class User extends Equatable {
     required this.createdAt,
     this.lastLoginAt,
     this.updatedAt,
+    this.name,
   });
 
   /// Unique UUID of the user.
@@ -16,6 +17,12 @@ class User extends Equatable {
 
   /// User email address.
   final String email;
+
+  /// Optional saved name. Legacy accounts retain the email-prefix display.
+  final String? name;
+
+  String get displayName =>
+      name?.trim().isNotEmpty ?? false ? name!.trim() : email.split('@').first;
 
   /// Whether the user has verified their email address.
   final bool emailVerified;
@@ -37,5 +44,6 @@ class User extends Equatable {
     createdAt,
     lastLoginAt,
     updatedAt,
+    name,
   ];
 }

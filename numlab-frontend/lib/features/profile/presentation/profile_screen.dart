@@ -1,273 +1,268 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:numlab_frontend/core/router/app_router.dart';
-import 'package:numlab_frontend/core/theme/app_colors.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
-import 'package:numlab_frontend/core/theme/app_typography.dart';
+import 'package:numlab_frontend/core/theme/theme.dart';
+import 'package:numlab_frontend/features/auth/presentation/bloc/auth_view_bloc.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/history/domain/usecases/get_history_runs_use_case.dart';
+import 'package:numlab_frontend/features/profile/presentation/bloc/profile_history_bloc.dart';
+import 'package:numlab_frontend/features/profile/presentation/widgets/profile_account_card.dart';
 import 'package:numlab_frontend/features/profile/presentation/widgets/profile_history_card.dart';
+import 'package:numlab_frontend/features/profile/presentation/widgets/profile_menu_row.dart';
+import 'package:numlab_frontend/features/profile/presentation/widgets/profile_session_actions.dart';
+import 'package:numlab_frontend/injection_container.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
-/// Minimal functional profile screen displaying authenticated user information
-/// and supporting refresh, logout, and logout-all actions.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({
     this.getHistoryRunsUseCase,
     super.key = const Key('profile_screen'),
   });
-
-  /// Optional use case instance override (e.g. for testing).
   final GetHistoryRunsUseCase? getHistoryRunsUseCase;
+  @override
+  Widget build(BuildContext context) => BlocProvider(
+    create: (context) => AuthViewBloc(authBloc: context.read<AuthBloc>()),
+    child: _ProfileView(getHistoryRunsUseCase: getHistoryRunsUseCase),
+  );
+}
+
+class _ProfileView extends StatefulWidget {
+  const _ProfileView({this.getHistoryRunsUseCase});
+  final GetHistoryRunsUseCase? getHistoryRunsUseCase;
+  @override
+  State<_ProfileView> createState() => _ProfileViewState();
+}
+
+class _ProfileViewState extends State<_ProfileView> {
+  ProfileHistoryBloc? _history;
+  String? _historyOwner;
+
+  ProfileHistoryBloc _historyFor(String owner) {
+    if (_historyOwner != owner) {
+      final old = _history;
+      if (old != null) unawaited(old.close());
+      _historyOwner = owner;
+      final useCase =
+          widget.getHistoryRunsUseCase ??
+          (sl.isRegistered<GetHistoryRunsUseCase>()
+              ? sl<GetHistoryRunsUseCase>()
+              : null);
+      _history = ProfileHistoryBloc(
+        getHistoryRunsUseCase: useCase,
+        historyChanges: sl.isRegistered<StreamController<void>>()
+            ? sl<StreamController<void>>().stream
+            : null,
+      )..add(const ProfileHistoryRequested());
+    }
+    return _history!;
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      // Prevent the default pop (which would exit the app since there is no
-      // prior route in the stack — Profile is reached via context.go).
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) context.go(AppRoutes.home);
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Profile'),
-          leading: IconButton(
-            key: const Key('profile_back_button'),
-            tooltip: 'Back to Home',
-            icon: const Icon(Icons.arrow_back),
-            onPressed: () => context.go(AppRoutes.home),
+  void dispose() {
+    final history = _history;
+    if (history != null) unawaited(history.close());
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    final view = context.read<AuthViewBloc>();
+    final auth = context.read<AuthBloc>();
+    if (view.state.pending != null ||
+        auth.state is AuthLoading ||
+        auth.state is AuthUnauthenticated) {
+      return;
+    }
+    final done = view.stream.firstWhere((state) => state.pending == null);
+    final history = _history;
+    final summary = history != null && history.state.available
+        ? history.stream
+              .firstWhere((state) => !state.loading)
+              .then<void>((_) {})
+        : Future<void>.value();
+    if (history != null) {
+      history.add(const ProfileHistoryRequested(force: true));
+    }
+    view.add(const AuthViewActionRequested(AuthGetCurrentUserRequested()));
+    try {
+      await Future.wait([done.then<void>((_) {}), summary]);
+    } on Object {
+      // Disposal/session replacement closes owned streams; no stale UI update.
+    }
+  }
+
+  Widget _body(AuthState auth, AuthViewState view) {
+    if (auth is AuthLoading || view.pending != null) {
+      final label =
+          (auth is AuthLoading ? auth.message : null) ??
+          switch (view.pending) {
+            AuthViewOperation.logout => 'Logging out...',
+            AuthViewOperation.logoutAll => 'Logging out all sessions...',
+            _ => 'Loading profile...',
+          };
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppLoadingIndicator(
+                key: const Key('profile_loading_indicator'),
+                label: label,
+              ),
+              const AppGap(),
+              Text(label, textAlign: TextAlign.center),
+            ],
           ),
-          actions: [
-            IconButton(
-              key: const Key('profile_refresh_icon_button'),
-              tooltip: 'Refresh Profile',
-              icon: const Icon(Icons.refresh),
-              onPressed: () {
-                context.read<AuthBloc>().add(
-                  const AuthGetCurrentUserRequested(),
-                );
-              },
-            ),
-          ],
         ),
-        body: SafeArea(
-          child: BlocBuilder<AuthBloc, AuthState>(
-            builder: (context, state) {
-              if (state is AuthLoading) {
-                return const Center(
-                  child: CircularProgressIndicator(
-                    key: Key('profile_loading_indicator'),
-                  ),
-                );
-              }
-
-              if (state is AuthError) {
-                return Padding(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        key: const Key('auth_error_banner'),
-                        padding: const EdgeInsets.all(AppSpacing.sm),
-                        margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                        decoration: BoxDecoration(
-                          color: AppColors.error.withValues(alpha: 0.1),
-                          border: Border.all(color: AppColors.error),
-                          borderRadius: BorderRadius.circular(
-                            AppSpacing.radiusSm,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.error_outline,
-                              color: AppColors.error,
-                              size: 20,
-                            ),
-                            const SizedBox(width: AppSpacing.sm),
-                            Expanded(
-                              child: Text(
-                                state.message,
-                                style: const TextStyle(
-                                  color: AppColors.error,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        key: const Key('profile_retry_button'),
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text('Retry'),
-                        onPressed: () {
-                          context.read<AuthBloc>().add(
-                            const AuthGetCurrentUserRequested(),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                );
-              }
-
-              if (state is AuthAuthenticated) {
-                final user = state.user;
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Card(
-                        elevation: 2,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            AppSpacing.radiusMd,
-                          ),
-                          side: const BorderSide(
-                            color: AppColors.success,
-                            width: 1.5,
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppSpacing.md),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.account_circle,
-                                    color: AppColors.success,
-                                    size: 28,
-                                  ),
-                                  const SizedBox(width: AppSpacing.sm),
-                                  Text(
-                                    'User Profile',
-                                    style:
-                                        Theme.of(
-                                          context,
-                                        ).textTheme.titleMedium?.copyWith(
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.success,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                              const Divider(),
-                              Text(
-                                'ID: ${user.id}',
-                                key: const Key('profile_user_id'),
-                                style: AppTypography.labelSmall,
-                              ),
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Email: ${user.email}',
-                                key: const Key('profile_user_email'),
-                                style: AppTypography.bodyMedium.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Verified: ${user.emailVerified}',
-                                key: const Key('profile_user_verified'),
-                                style: AppTypography.labelSmall,
-                              ),
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Created: ${user.createdAt.toIso8601String()}',
-                                key: const Key('profile_created_at'),
-                                style: AppTypography.labelSmall,
-                              ),
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Last Login: ${user.lastLoginAt?.toIso8601String() ?? "Never"}',
-                                key: const Key('profile_last_login_at'),
-                                style: AppTypography.labelSmall,
-                              ),
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Updated: ${user.updatedAt?.toIso8601String() ?? "Never"}',
-                                key: const Key('profile_updated_at'),
-                                style: AppTypography.labelSmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      ElevatedButton.icon(
-                        key: const Key('profile_refresh_button'),
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text('Refresh Profile'),
-                        onPressed: () {
-                          context.read<AuthBloc>().add(
-                            const AuthGetCurrentUserRequested(),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      ElevatedButton.icon(
-                        key: const Key('profile_logout_button'),
-                        icon: const Icon(Icons.logout, size: 18),
-                        label: const Text('Logout'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.error,
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: () {
-                          context.read<AuthBloc>().add(
-                            const AuthLogoutRequested(),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      OutlinedButton.icon(
-                        key: const Key('profile_logout_all_button'),
-                        icon: const Icon(Icons.phonelink_erase, size: 18),
-                        label: const Text('Logout All Sessions'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.error,
-                        ),
-                        onPressed: () {
-                          context.read<AuthBloc>().add(
-                            const AuthLogoutAllRequested(),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      ProfileHistoryCard(
-                        getHistoryRunsUseCase: getHistoryRunsUseCase,
-                      ),
-                    ],
-                  ),
-                );
-              }
-
-              if (state is AuthUnauthenticated) {
-                return const Center(
-                  child: Text(
-                    'Unauthenticated. Redirecting to login...',
-                    key: Key('profile_unauthenticated_text'),
-                  ),
-                );
-              }
-
-              return const Center(
-                child: Text(
-                  'Initializing session...',
-                  key: Key('profile_initial_text'),
-                ),
-              );
-            },
+      );
+    }
+    if (auth is AuthError) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: AppNotice(
+          key: const Key('auth_error_banner'),
+          status: AppStatus.error,
+          title: 'Profile unavailable',
+          message: auth.message,
+          action: AppButton(
+            key: const Key('profile_retry_button'),
+            label: 'Retry',
+            icon: Icons.refresh,
+            onPressed: _refresh,
           ),
+        ),
+      );
+    }
+    if (auth is AuthAuthenticated) {
+      return RefreshIndicator(
+        onRefresh: _refresh,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          key: ValueKey(auth.user.id),
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppDimensions.sheetWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ProfileAccountCard(user: auth.user),
+                  const AppGap(),
+                  ProfileHistoryCard(
+                    bloc: _historyFor(auth.user.id),
+                  ),
+                  const AppGap(),
+                  for (final entry in [
+                    (
+                      title: 'Account Information',
+                      icon: Icons.person_outline,
+                      route: AppRoutes.accountInformation,
+                    ),
+                    (
+                      title: 'Preferences',
+                      icon: Icons.settings_outlined,
+                      route: AppRoutes.preferences,
+                    ),
+                    (
+                      title: 'Help & Support',
+                      icon: Icons.help_outline,
+                      route: AppRoutes.help,
+                    ),
+                    (
+                      title: 'About NumLab AI',
+                      icon: Icons.info_outline,
+                      route: AppRoutes.about,
+                    ),
+                  ]) ...[
+                    ProfileMenuRow(
+                      title: entry.title,
+                      icon: entry.icon,
+                      onTap: GoRouter.maybeOf(context) == null
+                          ? null
+                          : () => context.push(entry.route),
+                    ),
+                    const AppGap(extent: AppSpacing.xs),
+                  ],
+                  const AppGap(extent: AppSpacing.sm),
+                  const ProfileSessionActions(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (auth is AuthUnauthenticated) {
+      return Center(
+        child: SingleChildScrollView(
+          child: AppStatePanel(
+            key: const Key('profile_unauthenticated_text'),
+            title: 'Your account',
+            message: 'Sign in to view your profile.',
+            icon: Icons.person_outline,
+            action: GoRouter.maybeOf(context) == null
+                ? null
+                : AppButton(
+                    label: 'Login',
+                    onPressed: () => context.go(
+                      '${AppRoutes.login}?from=${Uri.encodeComponent(AppRoutes.profile)}',
+                    ),
+                  ),
+          ),
+        ),
+      );
+    }
+    return const Center(
+      child: SingleChildScrollView(
+        child: AppStatePanel(
+          key: Key('profile_initial_text'),
+          title: 'Initializing session...',
+          message: 'Checking your current session.',
+          icon: Icons.hourglass_top,
         ),
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => BlocBuilder<AuthBloc, AuthState>(
+    builder: (context, auth) => BlocBuilder<AuthViewBloc, AuthViewState>(
+      builder: (context, view) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) context.go(AppRoutes.home);
+        },
+        child: Scaffold(
+          appBar: AppAppBar(
+            title: 'Profile',
+            leading: AppIconButton(
+              key: const Key('profile_back_button'),
+              tooltip: 'Back to Home',
+              icon: Icons.arrow_back,
+              onPressed: () => context.go(AppRoutes.home),
+            ),
+            actions: [
+              AppIconButton(
+                key: const Key('profile_settings_button'),
+                tooltip: 'Preferences',
+                icon: Icons.settings_outlined,
+                onPressed: auth is AuthLoading || view.pending != null
+                    ? null
+                    : GoRouter.maybeOf(context) == null
+                    ? null
+                    : () => context.push(AppRoutes.preferences),
+              ),
+            ],
+          ),
+          body: SafeArea(child: _body(auth, view)),
+        ),
+      ),
+    ),
+  );
 }
