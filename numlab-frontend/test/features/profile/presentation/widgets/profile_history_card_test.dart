@@ -68,7 +68,7 @@ void main() {
         await tester.pumpAndSettle();
         final button = find.byKey(const Key('profile_history_view_all_button'));
         expect(button, findsOneWidget);
-        expect(find.text('Total Solves: 0'), findsOneWidget);
+        expect(find.text('0'), findsOneWidget);
         expect(tester.getSize(button).width.isFinite, isTrue);
         expect(tester.takeException(), isNull);
       });
@@ -145,9 +145,9 @@ void main() {
           find.byKey(const Key('profile_history_total_count')),
           findsOneWidget,
         );
-        expect(find.text('Total Solves: 42'), findsOneWidget);
+        expect(find.text('42'), findsOneWidget);
         expect(
-          find.text('Persisted calculations across all categories'),
+          find.text('Total Calculations'),
           findsOneWidget,
         );
         expect(
@@ -188,7 +188,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Total Solves: 0'), findsOneWidget);
+        expect(find.text('0'), findsOneWidget);
         expect(find.text('No calculations performed yet'), findsOneWidget);
         expect(
           find.byKey(const Key('profile_history_view_all_button')),
@@ -250,7 +250,7 @@ void main() {
         await tester.tap(retryButtonFinder);
         await tester.pumpAndSettle();
 
-        expect(find.text('Total Solves: 5'), findsOneWidget);
+        expect(find.text('5'), findsOneWidget);
         expect(callCount, 2);
       },
     );

@@ -9,6 +9,7 @@ import 'package:numlab_frontend/features/auth/domain/entities/user.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/auth/presentation/screens/screens.dart';
 import 'package:numlab_frontend/features/placeholder/presentation/placeholder_home_screen.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 class MockAuthBloc extends Fake implements AuthBloc {
   MockAuthBloc(this._initialState) {
@@ -142,7 +143,7 @@ void main() {
           findsOneWidget,
         );
 
-        final button = tester.widget<ElevatedButton>(
+        final button = tester.widget<AppButton>(
           find.byKey(const Key('login_submit_button')),
         );
         expect(button.onPressed, isNull);
@@ -246,7 +247,7 @@ void main() {
           findsOneWidget,
         );
 
-        final button = tester.widget<ElevatedButton>(
+        final button = tester.widget<AppButton>(
           find.byKey(const Key('register_submit_button')),
         );
         expect(button.onPressed, isNull);
@@ -406,10 +407,10 @@ void main() {
         // Router guard redirects from /login to /
         expect(find.byKey(const Key('login_screen')), findsNothing);
         expect(
-          find.byKey(const Key('authenticated_user_card')),
+          find.byKey(const Key('home_hero')),
           findsOneWidget,
         );
-        expect(find.text('Email: scholar@numlab.ai'), findsOneWidget);
+        expect(find.text('Email: scholar@numlab.ai'), findsNothing);
       },
     );
 
@@ -438,10 +439,10 @@ void main() {
         // Router guard redirects from /register to /
         expect(find.byKey(const Key('register_screen')), findsNothing);
         expect(
-          find.byKey(const Key('authenticated_user_card')),
+          find.byKey(const Key('home_hero')),
           findsOneWidget,
         );
-        expect(find.text('Email: scholar@numlab.ai'), findsOneWidget);
+        expect(find.text('Email: scholar@numlab.ai'), findsNothing);
       },
     );
 
@@ -462,12 +463,21 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('authenticated_user_card')),
+          find.byKey(const Key('home_hero')),
           findsOneWidget,
         );
 
         // User taps logout
-        await tester.tap(find.byKey(const Key('logout_button')));
+        await tester.tap(find.byKey(const Key('appbar_profile_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_profile_open')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('profile_logout_button')),
+        );
+        await tester.tap(find.byKey(const Key('profile_logout_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('profile_logout_confirm')));
         await tester.pump();
 
         expect(
@@ -479,13 +489,16 @@ void main() {
         mockAuthBloc.emitState(const AuthUnauthenticated());
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('authenticated_user_card')), findsNothing);
+        expect(find.byKey(const Key('user_email_display')), findsNothing);
         expect(
-          find.byKey(const Key('unauthenticated_session_card')),
+          find.byKey(const Key('login_screen')),
           findsOneWidget,
         );
-        expect(find.byKey(const Key('home_login_button')), findsOneWidget);
-        expect(find.byKey(const Key('home_register_button')), findsOneWidget);
+        expect(find.byKey(const Key('login_submit_button')), findsOneWidget);
+        expect(
+          find.byKey(const Key('login_to_register_button')),
+          findsOneWidget,
+        );
       },
     );
 
@@ -506,19 +519,19 @@ void main() {
         await tester.pumpAndSettle();
 
         // Verifies session restoring state
-        expect(find.byKey(const Key('auth_loading_card')), findsOneWidget);
-        expect(find.text('Restoring session...'), findsOneWidget);
+        expect(find.byKey(const Key('home_hero')), findsOneWidget);
+        expect(find.text('Restoring session...'), findsNothing);
 
         // Session restored successfully
         mockAuthBloc.emitState(AuthAuthenticated(user: tUser));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('auth_loading_card')), findsNothing);
+        expect(find.byKey(const Key('user_email_display')), findsNothing);
         expect(
-          find.byKey(const Key('authenticated_user_card')),
+          find.byKey(const Key('home_hero')),
           findsOneWidget,
         );
-        expect(find.text('Email: scholar@numlab.ai'), findsOneWidget);
+        expect(find.text('Email: scholar@numlab.ai'), findsNothing);
       },
     );
   });

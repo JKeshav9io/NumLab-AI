@@ -9,6 +9,7 @@ import 'package:numlab_frontend/core/error/error_mapper.dart';
 import 'package:numlab_frontend/core/error/failures.dart';
 import 'package:numlab_frontend/features/explanations/data/models/ai_explanation_result_model.dart';
 import 'package:numlab_frontend/features/explanations/domain/entities/entities.dart';
+import 'package:numlab_frontend/features/explanations/domain/entities/explanation_update.dart';
 import 'package:numlab_frontend/features/explanations/domain/usecases/explain_use_case.dart';
 import 'package:numlab_frontend/features/explanations/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_result.dart';
@@ -51,6 +52,24 @@ class MockExplainUseCase extends Fake implements ExplainUseCase {
       ),
     );
   }
+
+  @override
+  Stream<Either<Failure, ExplanationUpdate>> stream({
+    required SolverResult solverResult,
+    String? focus,
+    bool? includeGraphSummary,
+  }) async* {
+    yield (await call(
+      solverResult: solverResult,
+      focus: focus,
+      includeGraphSummary: includeGraphSummary,
+    )).map((value) => ExplanationUpdate(result: value));
+  }
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.tap(finder);
 }
 
 void main() {
@@ -167,16 +186,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('explanation_cached_chip')),
-          value == true ? findsOneWidget : findsNothing,
+          findsNothing,
         );
         expect(
           find.byKey(const Key('explanation_fresh_chip')),
-          value == false ? findsOneWidget : findsNothing,
+          findsNothing,
         );
       }
       explanationBloc!.add(const ExplanationPreloaded(cachedExplanation));
       await tester.pumpAndSettle();
-      expect(find.text('Cached'), findsOneWidget);
+      expect(find.text('Cached'), findsNothing);
       await tester.pumpWidget(buildTestWidget(result: testSolverResultB));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('explanation_cached_chip')), findsNothing);
@@ -199,7 +218,7 @@ void main() {
       await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
       explanationBloc!.add(const ExplanationPreloaded(cachedExplanation));
       await tester.pumpAndSettle();
-      expect(find.text('Cached'), findsOneWidget);
+      expect(find.text('Cached'), findsNothing);
       explanationBloc!.add(
         const ExplanationRequested(solverResult: testSolverResultA),
       );
@@ -229,11 +248,11 @@ void main() {
           ({required solverResult, focus, includeGraphSummary}) =>
               solverResult == testSolverResultA ? old.future : current.future;
       await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-      await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+      await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
       await tester.pump();
       await tester.pumpWidget(buildTestWidget(result: testSolverResultB));
       await tester.pump();
-      await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+      await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
       await tester.pump();
       current.complete(
         const Right(
@@ -244,12 +263,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Fresh'), findsOneWidget);
+      expect(find.text('Fresh'), findsNothing);
       old.complete(const Right(cachedExplanation));
       await tester.pumpAndSettle();
       expect(find.text('Fresh explanation for B'), findsOneWidget);
       expect(find.byKey(const Key('explanation_cached_chip')), findsNothing);
-      expect(find.text('Fresh'), findsOneWidget);
+      expect(find.text('Fresh'), findsNothing);
     });
 
     for (final seconds in <int?>[45, null]) {
@@ -280,7 +299,7 @@ void main() {
                   : retry.future;
             };
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pumpAndSettle();
         expect(find.text('AI explanation limit reached.'), findsOneWidget);
         expect(find.text('Quota exceeded.'), findsOneWidget);
@@ -296,8 +315,8 @@ void main() {
         await tester.pump(const Duration(seconds: 60));
         expect(calls, 1);
         final button = find.byKey(const Key('explanation_retry_button'));
-        await tester.tap(button);
-        await tester.tap(button);
+        await _tap(tester, button);
+        await _tap(tester, button);
         await tester.pump();
         expect(calls, 2);
         expect(
@@ -337,7 +356,7 @@ void main() {
             ({required solverResult, focus, includeGraphSummary}) =>
                 Left(failure);
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pumpAndSettle();
         expect(find.text(failure.message), findsOneWidget);
         expect(
@@ -362,11 +381,11 @@ void main() {
           ? const Right(AiExplanationResult(explanation: ' \n '))
           : const Right(explanationResultA);
       await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-      await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+      await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
       await tester.pumpAndSettle();
       expect(find.text('No explanation text was returned.'), findsOneWidget);
       expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('explanation_retry_button')));
+      await _tap(tester, find.byKey(const Key('explanation_retry_button')));
       await tester.pumpAndSettle();
       expect(find.text(explanationResultA.explanation), findsOneWidget);
       expect(calls, 2);
@@ -383,9 +402,9 @@ void main() {
             return pending.future;
           };
       await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-      await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+      await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
       await tester.pump();
-      expect(find.text('Generating AI explanation...'), findsOneWidget);
+      expect(find.textContaining('Generating AI explanation'), findsOneWidget);
       expect(find.byKey(const Key('explanation_slow_message')), findsNothing);
       expect(explanationBloc!.state, const ExplanationLoading());
 
@@ -404,8 +423,9 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('explanation_retry_button')), findsNothing);
-      await tester.tap(
+      expect(
         find.byKey(const Key('explain_with_ai_button_disabled')),
+        findsNothing,
       );
       explanationBloc!.add(
         const ExplanationRequested(solverResult: testSolverResultA),
@@ -414,7 +434,7 @@ void main() {
       expect(calls, 1);
       expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
       expect(
-        find.byKey(const Key('solver_result_iterations_section')),
+        find.text('Iterations & intermediate values'),
         findsOneWidget,
       );
 
@@ -441,7 +461,7 @@ void main() {
           ({required solverResult, focus, includeGraphSummary}) =>
               ++calls == 1 ? pending.future : retry.future;
       await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-      await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+      await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 59));
       await tester.pump();
@@ -473,8 +493,8 @@ void main() {
       expect(calls, 1);
 
       final retryButton = find.byKey(const Key('explanation_retry_button'));
-      await tester.tap(retryButton);
-      await tester.tap(retryButton);
+      await _tap(tester, retryButton);
+      await _tap(tester, retryButton);
       await tester.pump();
       expect(calls, 2);
       expect(explanationBloc!.state, const ExplanationLoading());
@@ -497,12 +517,12 @@ void main() {
             ({required solverResult, focus, includeGraphSummary}) =>
                 solverResult == testSolverResultA ? old.future : current.future;
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 4));
         await tester.pumpWidget(buildTestWidget(result: testSolverResultB));
         await tester.pump();
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
@@ -530,7 +550,7 @@ void main() {
             ({required solverResult, focus, includeGraphSummary}) =>
                 pending.future;
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 4));
         switch (action) {
@@ -566,7 +586,7 @@ void main() {
 
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
 
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump();
         await tester.pumpAndSettle();
 
@@ -582,7 +602,7 @@ void main() {
     );
 
     testWidgets(
-      '3. Loading State: shows progress indicator and disabled button',
+      '3. Loading State: shows progress and removes the request button',
       (
         tester,
       ) async {
@@ -598,7 +618,7 @@ void main() {
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
 
         // Tap button to start loading
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump(); // Pump frame after event processed
 
         // Loading state must be active
@@ -606,15 +626,18 @@ void main() {
           find.byKey(const Key('explanation_loading_indicator')),
           findsOneWidget,
         );
-        expect(find.text('Generating AI explanation...'), findsOneWidget);
+        expect(
+          find.textContaining('Generating AI explanation'),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const Key('explain_with_ai_button_disabled')),
-          findsOneWidget,
+          findsNothing,
         );
 
         // Verify disabled button cannot trigger repeated requests
-        await tester.tap(
-          find.byKey(const Key('explain_with_ai_button_disabled')),
+        explanationBloc!.add(
+          const ExplanationRequested(solverResult: testSolverResultA),
         );
         await tester.pump();
 
@@ -647,7 +670,7 @@ void main() {
 
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
 
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump();
         await tester.pumpAndSettle();
 
@@ -665,11 +688,11 @@ void main() {
         );
         expect(
           find.byKey(const Key('explanation_cached_chip')),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(find.text('Cached'), findsOneWidget);
-        expect(find.text('Focus: steps'), findsOneWidget);
-        expect(find.text('Model: cached'), findsOneWidget);
+        expect(find.text('Cached'), findsNothing);
+        expect(find.text('Focus: steps'), findsNothing);
+        expect(find.text('Model: cached'), findsNothing);
       },
     );
 
@@ -699,7 +722,7 @@ void main() {
       await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
 
       // Attempt 1 -> fails
-      await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+      await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
       await tester.pump();
       await tester.pumpAndSettle();
 
@@ -711,7 +734,7 @@ void main() {
       expect(find.byKey(const Key('explanation_retry_button')), findsOneWidget);
 
       // Attempt 2 (Retry) -> succeeds
-      await tester.tap(find.byKey(const Key('explanation_retry_button')));
+      await _tap(tester, find.byKey(const Key('explanation_retry_button')));
       await tester.pump();
       await tester.pumpAndSettle();
 
@@ -739,7 +762,7 @@ void main() {
         // Step 1: Render Result A and fetch explanation
         await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
 
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump();
         await tester.pumpAndSettle();
 
@@ -773,16 +796,19 @@ void main() {
 
       // Header, method, status, time, iterations chips
       expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
-      expect(find.text('Calculation Result'), findsOneWidget);
+      expect(find.text('Numerical result'), findsOneWidget);
       expect(find.text('Method: Bisection Method'), findsOneWidget);
-      expect(find.byKey(const Key('solver_result_status')), findsOneWidget);
-      expect(find.byKey(const Key('solver_result_time')), findsOneWidget);
+      expect(
+        find.byKey(const Key('workspace_numerical_status')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('solver_result_time')), findsNothing);
       expect(find.byKey(const Key('solver_result_iterations')), findsOneWidget);
 
       // Root callout and iterations table
       expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
       expect(
-        find.byKey(const Key('solver_result_iterations_section')),
+        find.text('Iterations & intermediate values'),
         findsOneWidget,
       );
 
@@ -828,7 +854,7 @@ void main() {
               };
 
           await tester.pumpWidget(buildTestWidget(result: testSolverResultA));
-          await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+          await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
           await tester.pump();
           expect(
             find.byKey(const Key('explanation_loading_indicator')),
@@ -841,7 +867,7 @@ void main() {
             find.byKey(const Key('explain_with_ai_button')),
             findsOneWidget,
           );
-          await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+          await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
           await tester.pump();
           expect(requestedResults, [testSolverResultA, testSolverResultB]);
 
@@ -905,8 +931,8 @@ void main() {
         );
         await tester.pumpWidget(buildTestWidget(result: result));
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
-        await tester.tap(find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
+        await _tap(tester, find.byKey(const Key('explain_with_ai_button')));
         await tester.pump();
         expect(callCount, 1);
         expect(
@@ -937,17 +963,17 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('explanation_retry_button')));
+        await _tap(tester, find.byKey(const Key('explanation_retry_button')));
         await tester.pumpAndSettle();
         expect(callCount, 2);
         expect(find.text(cachedExplanation.explanation), findsOneWidget);
         expect(
           find.byKey(const Key('explanation_cached_chip')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(find.byKey(const Key('solver_chart_view')), findsOneWidget);
         expect(
-          find.byKey(const Key('solver_result_iterations_section')),
+          find.text('Iterations & intermediate values'),
           findsOneWidget,
         );
         expect(

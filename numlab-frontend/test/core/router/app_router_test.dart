@@ -8,6 +8,8 @@ import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/history/presentation/pages/pages.dart';
 import 'package:numlab_frontend/features/solvers/presentation/screens/screens.dart';
 
+import '../../support/history_route_dependencies.dart';
+
 class MockAuthBloc extends Fake implements AuthBloc {
   MockAuthBloc(this._initialState) {
     _state = _initialState;
@@ -36,6 +38,7 @@ class MockAuthBloc extends Fake implements AuthBloc {
 }
 
 void main() {
+  setUp(registerHistoryRouteDependencies);
   group('AppRoutes Helper Methods', () {
     test('isProtectedRoute correctly identifies protected endpoints', () {
       expect(AppRoutes.isProtectedRoute('/profile'), isTrue);

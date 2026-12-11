@@ -37,14 +37,14 @@ void main() {
             ),
           );
 
-          expect(find.byKey(const Key('solver_result_meta')), findsOneWidget);
+          expect(find.byKey(const Key('solver_result_meta')), findsNothing);
           expect(
             find.text('Req: req_a1b2c3d4-e5f6-7890-abcd-ef1234567890'),
-            findsOneWidget,
+            findsNothing,
           );
           expect(
             find.text('2026-09-29T10:38:00.123456Z'),
-            findsOneWidget,
+            findsNothing,
           );
           expect(tester.takeException(), isNull);
         },

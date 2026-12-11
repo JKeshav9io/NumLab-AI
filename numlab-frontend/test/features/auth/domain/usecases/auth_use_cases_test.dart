@@ -9,6 +9,10 @@ import 'package:numlab_frontend/features/auth/domain/repositories/auth_repositor
 import 'package:numlab_frontend/features/auth/domain/usecases/usecases.dart';
 
 class MockAuthRepository extends Fake implements AuthRepository {
+  Future<Either<Failure, UserModel>> Function(String)? onUpdateName;
+  @override
+  Future<Either<Failure, UserModel>> updateName(String name) =>
+      onUpdateName!(name);
   Future<Either<Failure, AuthResponseModel>> Function({
     required String email,
     required String password,
@@ -87,6 +91,31 @@ class MockAuthRepository extends Fake implements AuthRepository {
 }
 
 void main() {
+  test(
+    'UpdateUserNameUseCase forwards the name and preserves failures',
+    () async {
+      final repository = MockAuthRepository();
+      final model = UserModel(
+        id: 'user',
+        email: 'ada@example.com',
+        name: 'Ada',
+        emailVerified: false,
+        createdAt: DateTime(2026),
+      );
+      repository.onUpdateName = (name) async {
+        expect(name, 'Ada');
+        return Right(model);
+      };
+      final useCase = UpdateUserNameUseCase(repository);
+      expect(
+        (await useCase('Ada')).getOrElse((_) => throw StateError('failure')),
+        model.toEntity(),
+      );
+      const failure = NetworkFailure(message: 'Offline');
+      repository.onUpdateName = (_) async => const Left(failure);
+      expect(await useCase('Ada'), const Left<Failure, User>(failure));
+    },
+  );
   late MockAuthRepository mockRepository;
   final now = DateTime.parse('2026-09-27T00:00:00.000Z');
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:numlab_frontend/core/error/failures.dart';
@@ -124,6 +126,12 @@ class MockGetCurrentUserUseCase extends Fake implements GetCurrentUserUseCase {
   }) async => handler!(accessToken: accessToken);
 }
 
+class MockUpdateUserNameUseCase extends Fake implements UpdateUserNameUseCase {
+  Future<Either<Failure, User>> Function(String)? handler;
+  @override
+  Future<Either<Failure, User>> call(String name) => handler!(name);
+}
+
 void main() {
   group('AuthBloc', () {
     late MockSecureStorageService mockStorage;
@@ -133,6 +141,7 @@ void main() {
     late MockLogoutUseCase mockLogoutUseCase;
     late MockLogoutAllUseCase mockLogoutAllUseCase;
     late MockGetCurrentUserUseCase mockGetCurrentUserUseCase;
+    late MockUpdateUserNameUseCase mockUpdateUserNameUseCase;
     late AuthBloc authBloc;
 
     final tUser = User(
@@ -161,6 +170,7 @@ void main() {
       mockLogoutUseCase = MockLogoutUseCase();
       mockLogoutAllUseCase = MockLogoutAllUseCase();
       mockGetCurrentUserUseCase = MockGetCurrentUserUseCase();
+      mockUpdateUserNameUseCase = MockUpdateUserNameUseCase();
 
       authBloc = AuthBloc(
         secureStorageService: mockStorage,
@@ -170,6 +180,7 @@ void main() {
         logoutUseCase: mockLogoutUseCase,
         logoutAllUseCase: mockLogoutAllUseCase,
         getCurrentUserUseCase: mockGetCurrentUserUseCase,
+        updateUserNameUseCase: mockUpdateUserNameUseCase,
       );
     });
 
@@ -180,6 +191,104 @@ void main() {
     test('initial state is AuthInitial', () {
       expect(authBloc.state, const AuthInitial());
     });
+
+    test(
+      'name update deduplicates and recoverable failure keeps the authenticated user',
+      () async {
+        mockLoginUseCase.handler =
+            ({required email, required password}) async => Right(tAuthResult);
+        final ready = authBloc.stream.firstWhere((s) => s is AuthAuthenticated);
+        authBloc.add(
+          const AuthLoginRequested(
+            email: 'student@example.com',
+            password: 'password',
+          ),
+        );
+        await ready;
+        final pending = Completer<Either<Failure, User>>();
+        var calls = 0;
+        mockUpdateUserNameUseCase.handler = (name) {
+          calls++;
+          expect(name, 'Ada');
+          return pending.future;
+        };
+        authBloc
+          ..add(const AuthNameUpdateRequested(' Ada '))
+          ..add(const AuthNameUpdateRequested('Ada'));
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, 1);
+        expect((authBloc.state as AuthAuthenticated).isUpdatingName, isTrue);
+        final failed = authBloc.stream.firstWhere(
+          (s) => s is AuthAuthenticated && s.nameUpdateFailure != null,
+        );
+        pending.complete(const Left(NetworkFailure(message: 'Offline')));
+        await failed;
+        expect((authBloc.state as AuthAuthenticated).user, tUser);
+        expect(
+          (authBloc.state as AuthAuthenticated).nameUpdateFailure?.message,
+          'Offline',
+        );
+      },
+    );
+
+    for (final replaceWithLogin in [false, true]) {
+      test(
+        'late name response cannot change a ${replaceWithLogin ? 'same-user new login' : 'logged-out session'}',
+        () async {
+          mockLoginUseCase.handler =
+              ({required email, required password}) async => Right(tAuthResult);
+          mockLogoutUseCase.handler = ({required refreshToken}) async =>
+              const Right(null);
+          var ready = authBloc.stream.firstWhere((s) => s is AuthAuthenticated);
+          authBloc.add(
+            const AuthLoginRequested(
+              email: 'student@example.com',
+              password: 'password',
+            ),
+          );
+          await ready;
+          final pending = Completer<Either<Failure, User>>();
+          mockUpdateUserNameUseCase.handler = (_) => pending.future;
+          final updating = authBloc.stream.firstWhere(
+            (s) => s is AuthAuthenticated && s.isUpdatingName,
+          );
+          authBloc.add(const AuthNameUpdateRequested('Old session name'));
+          await updating;
+          if (replaceWithLogin) {
+            ready = authBloc.stream.firstWhere(
+              (s) => s is AuthAuthenticated && !s.isUpdatingName,
+            );
+            authBloc.add(
+              const AuthLoginRequested(
+                email: 'student@example.com',
+                password: 'password',
+              ),
+            );
+            await ready;
+          } else {
+            final ended = authBloc.stream.firstWhere(
+              (s) => s is AuthUnauthenticated,
+            );
+            authBloc.add(const AuthLogoutRequested());
+            await ended;
+          }
+          final expected = authBloc.state;
+          pending.complete(
+            Right(
+              User(
+                id: tUser.id,
+                email: tUser.email,
+                emailVerified: tUser.emailVerified,
+                createdAt: tUser.createdAt,
+                name: 'Old session name',
+              ),
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(authBloc.state, expected);
+        },
+      );
+    }
 
     test(
       'partial token-write failures end login, registration and refresh sessions',

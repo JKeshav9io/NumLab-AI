@@ -18,8 +18,10 @@ import 'package:numlab_frontend/features/reports/presentation/bloc/report_delive
 import 'package:numlab_frontend/features/reports/presentation/services/report_delivery.dart';
 import 'package:numlab_frontend/features/reports/presentation/widgets/report_actions.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_result.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_result_summary.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_result_view.dart';
 import 'package:numlab_frontend/injection_container.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 class TestAuth extends Fake implements AuthBloc {
   TestAuth(this.current);
@@ -179,7 +181,7 @@ void main() {
     'eligible history detail requests its actual persisted ID and preserves solver result',
     (tester) async {
       await pumpRun(tester, savedRun(), history: true);
-      expect(find.byType(SolverResultView), findsOneWidget);
+      expect(find.byType(SolverResultSummary), findsOneWidget);
       await tap(tester, 'report_generate_button');
       expect(generate.ids, [runId]);
       expect(find.byKey(const Key('report_ready')), findsOneWidget);
@@ -252,7 +254,7 @@ void main() {
       expect(find.text('Generating PDF…'), findsOneWidget);
       expect(
         tester
-            .widget<ElevatedButton>(
+            .widget<AppButton>(
               find.byKey(const Key('report_generate_button')),
             )
             .onPressed,
@@ -362,7 +364,7 @@ void main() {
     await tap(tester, 'report_save_button');
     expect(
       tester
-          .widget<ElevatedButton>(find.byKey(const Key('report_save_button')))
+          .widget<AppButton>(find.byKey(const Key('report_save_button')))
           .onPressed,
       isNull,
     );

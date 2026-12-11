@@ -1,10 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
+
 import 'package:numlab_frontend/app.dart';
+
 import 'package:numlab_frontend/injection_container.dart';
 
 void main() {
   setUp(() async {
     await sl.reset();
+
     await initDependencies();
   });
 
@@ -16,10 +19,13 @@ void main() {
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(const NumLabApp());
+
     await tester.pumpAndSettle();
 
     expect(find.text('NumLab AI'), findsOneWidget);
-    expect(find.text('Numerical Solver Workspaces'), findsOneWidget);
-    expect(find.text('Categories (6)'), findsOneWidget);
+
+    expect(find.text('Solve • Learn • Visualize'), findsOneWidget);
+
+    expect(find.text('Recently Used'), findsOneWidget);
   });
 }

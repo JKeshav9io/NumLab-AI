@@ -3,6 +3,24 @@ import 'package:numlab_frontend/features/auth/data/models/user_model.dart';
 
 void main() {
   group('UserModel', () {
+    test('optional names retain fallback, Unicode and model round trips', () {
+      final legacy = UserModel(
+        id: 'legacy',
+        email: 'student@example.com',
+        emailVerified: false,
+        createdAt: DateTime(2026),
+      );
+      expect(legacy.displayName, 'student');
+      for (final name in [null, '', '  ', "李 O'Neil  👩‍🔬"]) {
+        final model = UserModel.fromJson({...legacy.toJson(), 'name': name});
+        expect(UserModel.fromEntity(model.toEntity()), model);
+        expect(UserModel.fromJson(model.toJson()), model);
+        expect(
+          model.displayName,
+          name?.trim().isNotEmpty ?? false ? name : 'student',
+        );
+      }
+    });
     final tCreatedAt = DateTime.parse('2026-09-26T12:00:00.000Z');
     final tLastLoginAt = DateTime.parse('2026-09-26T12:05:00.000Z');
     final tUpdatedAt = DateTime.parse('2026-09-26T12:05:00.000Z');

@@ -866,7 +866,14 @@ void main() {
 
         // 4. Calculation result rendered successfully on solver screen
         expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-        expect(find.text('Root: 2.0'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Root'), findsOneWidget);
 
         router.dispose();
         await mockAuthBloc.close();

@@ -19,6 +19,7 @@ import 'package:numlab_frontend/features/reports/presentation/pages/report_previ
 import 'package:numlab_frontend/features/reports/presentation/services/report_delivery.dart';
 import 'package:numlab_frontend/features/reports/presentation/services/report_preview_renderer.dart';
 import 'package:numlab_frontend/injection_container.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 import '../widgets/report_actions_test.dart';
 
@@ -53,7 +54,10 @@ class PreviewRouteHistory extends TestHistory {
         failure: ServerFailure(message: 'Not found', statusCode: 404),
       );
     } else {
-      expect(event, isA<HistoryLoadRequested>());
+      expect(
+        event,
+        anyOf(isA<HistoryLoadRequested>(), isA<HistoryRefreshRequested>()),
+      );
     }
   }
 }
@@ -189,6 +193,102 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  for (final dark in [false, true]) {
+    for (final outcome in ReportDeliveryOutcome.values) {
+      widgetCase(
+        'preview save uses original bytes and honest $outcome ($dark)',
+        (tester) async {
+          delivery.handler = () async => outcome;
+          await launch(tester, dark: dark);
+          await open(tester);
+          await tap(tester, 'report_save_button');
+          await tester.pumpAndSettle();
+          expect(delivery.reports.single, same(report));
+          expect(delivery.reports.single.bytes, same(report.bytes));
+          expect(generate.ids, [runId]);
+          expect(
+            find.text(switch (outcome) {
+              ReportDeliveryOutcome.saved => 'PDF saved.',
+              ReportDeliveryOutcome.cancelled =>
+                'Save cancelled. The PDF is still ready.',
+              ReportDeliveryOutcome.downloadRequested =>
+                'Download requested. Check your browser downloads.',
+            }),
+            findsOneWidget,
+          );
+          await tap(tester, 'report_preview_back');
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('report_ready')), findsOneWidget);
+          expect(delivery.reports, hasLength(1));
+          expect(blocs.single.isClosed, isFalse);
+        },
+      );
+    }
+    widgetCase(
+      'preview accommodates narrow screen enlarged text and long filename ($dark)',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(320, 568));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final longReport = PdfReport(
+          bytes: report.bytes,
+          filename: '${List.filled(30, 'saved-calculation').join('-')}.pdf',
+        );
+        generate.handler = (_) async => Right(longReport);
+        await launch(tester, dark: dark);
+        await open(tester);
+        tester.platformDispatcher.textScaleFactorTestValue = 3;
+        tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('report_save_button')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text(longReport.filename!), findsOneWidget);
+        expect(generate.ids, [runId]);
+      },
+    );
+  }
+
+  widgetCase('preview save failure retains document and permits manual retry', (
+    tester,
+  ) async {
+    delivery.handler = () async => throw StateError('private IO diagnostic');
+    await launch(tester);
+    await open(tester);
+    await tap(tester, 'report_save_button');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Could not save the PDF. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Rendered PDF'), findsOneWidget);
+    expect(find.textContaining('private IO diagnostic'), findsNothing);
+    delivery.handler = () async => ReportDeliveryOutcome.saved;
+    await tap(tester, 'report_save_button');
+    await tester.pumpAndSettle();
+    expect(delivery.reports, [same(report), same(report)]);
+    expect(generate.ids, [runId]);
+  });
+
+  widgetCase('rapid preview taps open one route and Back returns to Detail', (
+    tester,
+  ) async {
+    await launch(tester);
+    await tap(tester, 'report_generate_button');
+    final button = tester.widget<AppButton>(
+      find.byKey(const Key('report_preview_button')),
+    );
+    button.onPressed!();
+    button.onPressed!();
+    await tester.pumpAndSettle();
+    await tap(tester, 'report_preview_back');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('history_detail_screen')), findsOneWidget);
+    expect(find.byKey(const Key('report_preview_screen')), findsNothing);
+    expect(generate.ids, [runId]);
+  });
 
   widgetCase(
     'preview is available only after success, with exact bytes and run',
@@ -523,7 +623,7 @@ void main() {
       await launch(tester);
       await tap(tester, 'report_generate_button');
       final previousTap = tester
-          .widget<OutlinedButton>(
+          .widget<AppButton>(
             find.byKey(const Key('report_preview_button')),
           )
           .onPressed!;

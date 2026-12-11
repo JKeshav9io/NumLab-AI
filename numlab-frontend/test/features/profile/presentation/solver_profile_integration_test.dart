@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:numlab_frontend/app.dart';
 import 'package:numlab_frontend/core/constants/api_constants.dart';
+import 'package:numlab_frontend/core/network/dio_client.dart';
 import 'package:numlab_frontend/core/network/interceptors/auth_interceptor.dart';
 import 'package:numlab_frontend/core/router/app_router.dart';
 import 'package:numlab_frontend/core/storage/secure_storage_service.dart';
@@ -169,6 +171,169 @@ void main() {
 
   group('Phase 2j — Profile & Final Solver-Core Verification', () {
     testWidgets(
+      'saved solve refreshes mounted history and count, re-entry and resume',
+      (tester) async {
+        await sl.reset();
+        await initDependencies();
+        fakeStorage
+          ..accessToken = 'expired-access'
+          ..refreshToken = 'valid-refresh';
+        var refreshes = 0;
+        var solveRequests = 0;
+        final runs = <Map<String, dynamic>>[];
+        final refreshDio = Dio()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                refreshes++;
+                handler.resolve(
+                  Response<dynamic>(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: {
+                      'data': {
+                        'tokens': {
+                          'accessToken': 'new-access',
+                          'refreshToken': 'new-refresh',
+                          'expiresIn': 900,
+                        },
+                      },
+                    },
+                  ),
+                );
+              },
+            ),
+          );
+        final dio = DioClient.create(
+          secureStorageService: fakeStorage,
+          refreshDio: refreshDio,
+        );
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              Object data;
+              if (options.uri.path.contains('/solve/')) {
+                solveRequests++;
+                if (options.headers[ApiConstants.authHeader] !=
+                    'Bearer new-access') {
+                  handler.reject(
+                    DioException(
+                      requestOptions: options,
+                      type: DioExceptionType.badResponse,
+                      response: Response<dynamic>(
+                        requestOptions: options,
+                        statusCode: 401,
+                        data: {
+                          'error': {'code': 'TOKEN_EXPIRED'},
+                        },
+                      ),
+                    ),
+                    true,
+                  );
+                  return;
+                }
+                runs.insert(0, {
+                  'id': 'saved-run',
+                  'userId': tUser.id,
+                  'method': 'root/bisection',
+                  'createdAt': '2026-11-05T10:00:00Z',
+                  'inputPayload': options.data,
+                  'outputPayload': {
+                    'status': 'converged',
+                    'finalAnswer': {'root': 2},
+                  },
+                });
+                data = {
+                  'runId': runs.first['id'],
+                  'createdAt': runs.first['createdAt'],
+                  'method': 'Bisection Method',
+                  'finalAnswer': {'root': 2},
+                };
+              } else {
+                data = {
+                  'runs': List<Map<String, dynamic>>.of(runs),
+                  'pagination': {
+                    'total': runs.length,
+                    'limit': 20,
+                    'offset': 0,
+                    'hasMore': false,
+                  },
+                };
+              }
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {'success': true, 'data': data},
+                ),
+              );
+            },
+          ),
+        );
+        await sl.unregister<SecureStorageService>();
+        sl.registerSingleton<SecureStorageService>(fakeStorage);
+        await sl.unregister<Dio>();
+        sl.registerSingleton<Dio>(dio);
+        final auth = MockAuthBloc(AuthAuthenticated(user: tUser));
+        await sl.unregister<AuthBloc>();
+        sl.registerSingleton<AuthBloc>(auth);
+        final router = sl<AppRouter>().router;
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          sl<AppRouter>().dispose();
+          await auth.close();
+          dio.close();
+          refreshDio.close();
+          await sl.reset();
+        });
+        router.go(AppRoutes.history);
+        await tester.pumpWidget(const NumLabApp());
+        await tester.pumpAndSettle();
+        unawaited(router.push<void>(AppRoutes.profile));
+        await tester.pumpAndSettle();
+        expect(find.text('0'), findsOneWidget);
+        final result = await tester.runAsync(
+          () => sl<ExecuteSolverUseCase>()(
+            solverId: 'bisection',
+            payload: {'equation': 'x^2 - 4', 'lowerBound': 0, 'upperBound': 3},
+          ),
+        );
+        expect(
+          result!.isRight(),
+          isTrue,
+          reason: result.fold((failure) => failure.message, (_) => ''),
+        );
+        await tester.pumpAndSettle();
+        expect(refreshes, 1);
+        expect(solveRequests, 2);
+        expect(runs.single['userId'], tUser.id);
+        expect(find.text('1'), findsOneWidget);
+        router.pop();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('history_item_saved-run')), findsOneWidget);
+        unawaited(router.push<void>(AppRoutes.home));
+        await tester.pumpAndSettle();
+        runs.insert(0, {...runs.first, 'id': 'another-device-run'});
+        router.pop();
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('history_item_another-device-run')),
+          findsOneWidget,
+        );
+        runs.insert(0, {...runs.first, 'id': 'resume-run'});
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('history_item_resume-run')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
       '1. Anonymous access to Profile is guarded and redirected to Login, then returns to Profile on login',
       (tester) async {
         final mockAuthBloc = MockAuthBloc(const AuthUnauthenticated());
@@ -197,7 +362,7 @@ void main() {
         // 3. Router guard automatically directs user back to Profile
         expect(find.byKey(const Key('login_screen')), findsNothing);
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
-        expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+        expect(find.text('euler@numlab.ai'), findsOneWidget);
 
         appRouter.dispose();
         await mockAuthBloc.close();
@@ -220,10 +385,14 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
-        expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+        expect(find.text('euler@numlab.ai'), findsOneWidget);
 
         // Refresh user profile
-        await tester.tap(find.byKey(const Key('profile_refresh_button')));
+        unawaited(
+          tester
+              .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+              .onRefresh(),
+        );
         await tester.pump();
 
         expect(
@@ -242,7 +411,7 @@ void main() {
         mockAuthBloc.emitState(AuthAuthenticated(user: updatedUser));
         await tester.pumpAndSettle();
 
-        expect(find.text('Email: euler.updated@numlab.ai'), findsOneWidget);
+        expect(find.text('euler.updated@numlab.ai'), findsOneWidget);
 
         appRouter.dispose();
         await mockAuthBloc.close();
@@ -315,7 +484,14 @@ void main() {
 
         // Verify result card rendered
         expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-        expect(find.text('Root: 2.09455'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2.09455'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Root'), findsOneWidget);
         expect(solveCount, 1);
 
         // 2. Navigate to Profile
@@ -323,10 +499,14 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
-        expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+        expect(find.text('euler@numlab.ai'), findsOneWidget);
 
         // Trigger profile refresh
-        await tester.tap(find.byKey(const Key('profile_refresh_button')));
+        unawaited(
+          tester
+              .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+              .onRefresh(),
+        );
         await tester.pump();
 
         // 3. Navigate back to Solver Screen
@@ -357,7 +537,14 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-        expect(find.text('Root: 2.09455'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2.09455'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Root'), findsOneWidget);
         expect(solveCount, 2);
 
         appRouter.dispose();
@@ -404,7 +591,12 @@ void main() {
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
 
         // 1. Tap logout on Profile
+        await tester.ensureVisible(
+          find.byKey(const Key('profile_logout_button')),
+        );
         await tester.tap(find.byKey(const Key('profile_logout_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('profile_logout_confirm')));
         await tester.pump();
 
         // Clear storage & transition AuthBloc to unauthenticated

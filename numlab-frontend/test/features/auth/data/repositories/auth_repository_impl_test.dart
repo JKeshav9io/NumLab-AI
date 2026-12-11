@@ -23,6 +23,9 @@ class MockAuthRemoteDataSource extends Fake implements AuthRemoteDataSource {
   Future<void> Function({required String refreshToken})? onLogout;
   Future<void> Function({String? accessToken})? onLogoutAll;
   Future<UserModel> Function({String? accessToken})? onGetCurrentUser;
+  Future<UserModel> Function(String)? onUpdateName;
+  @override
+  Future<UserModel> updateName(String name) => onUpdateName!(name);
 
   @override
   Future<AuthResponseModel> register({
@@ -62,6 +65,33 @@ class MockAuthRemoteDataSource extends Fake implements AuthRemoteDataSource {
 }
 
 void main() {
+  test(
+    'name update preserves returned model and maps remote failures',
+    () async {
+      final model = UserModel(
+        id: 'user',
+        email: 'test@example.com',
+        name: 'Ada',
+        emailVerified: false,
+        createdAt: DateTime(2026),
+      );
+      final remote = MockAuthRemoteDataSource()
+        ..onUpdateName = (name) async {
+          expect(name, 'Ada');
+          return model;
+        };
+      final repository = AuthRepositoryImpl(remoteDataSource: remote);
+      expect(
+        (await repository.updateName(
+          'Ada',
+        )).getOrElse((_) => throw StateError('failure')),
+        same(model),
+      );
+      remote.onUpdateName = (_) async =>
+          throw const FormatException('Bad response');
+      expect((await repository.updateName('Ada')).isLeft(), isTrue);
+    },
+  );
   late MockAuthRemoteDataSource mockDataSource;
   late AuthRepositoryImpl repository;
 

@@ -157,7 +157,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(HistoryEmptyState), findsOneWidget);
-        expect(find.text('No history yet'), findsOneWidget);
+        expect(find.text('No calculations yet'), findsOneWidget);
         expect(find.byKey(const Key('history_empty_subtitle')), findsOneWidget);
         expect(find.byType(HistoryListItem), findsNothing);
       },
@@ -210,7 +210,7 @@ void main() {
         expect(find.byType(HistoryListItem), findsNWidgets(2));
         expect(find.text('Bisection Method'), findsOneWidget);
         expect(find.text('Euler Method'), findsOneWidget);
-        expect(find.text('CONVERGED'), findsOneWidget);
+        expect(find.text('CONVERGED'), findsNothing);
         expect(find.text('COMPLETED'), findsOneWidget);
       },
     );

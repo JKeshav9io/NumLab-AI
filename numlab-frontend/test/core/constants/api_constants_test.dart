@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:numlab_frontend/core/constants/api_constants.dart';
@@ -28,15 +29,27 @@ class _MockSecureStorageService implements SecureStorageService {
 }
 
 void main() {
+  const configuredUrl = String.fromEnvironment('API_BASE_URL');
+  const configuredHost = String.fromEnvironment('API_HOST');
+  const configuredHostIp = String.fromEnvironment('HOST_IP');
+  const physical =
+      bool.fromEnvironment('IS_PHYSICAL_DEVICE') ||
+      bool.fromEnvironment('PHYSICAL_DEVICE');
+  const deviceBaseUrl = 'http://192.0.2.10:3000/api/v1';
+  const explicitUrl = configuredUrl != ''
+      ? configuredUrl
+      : configuredHost != ''
+      ? 'http://$configuredHost:3000/api/v1'
+      : configuredHostIp != ''
+      ? 'http://$configuredHostIp:3000/api/v1'
+      : '';
+
+  tearDown(() => debugDefaultTargetPlatformOverride = null);
+
   group('ApiConstants Configuration & Target Resolution', () {
-    test('defines correct physical device host and base URL', () {
-      expect(ApiConstants.physicalDeviceHost, equals('192.168.1.36'));
+    test('defines the backend port and version prefix', () {
       expect(ApiConstants.defaultPort, equals(3000));
       expect(ApiConstants.apiPrefix, equals('/api/v1'));
-      expect(
-        ApiConstants.physicalDeviceBaseUrl,
-        equals('http://192.168.1.36:3000/api/v1'),
-      );
     });
 
     test('defines correct Android emulator host and base URL', () {
@@ -55,12 +68,14 @@ void main() {
       );
     });
 
-    test('resolves full login endpoint correctly for physical Pixel 8 Pro', () {
-      const physicalLoginUrl =
-          '${ApiConstants.physicalDeviceBaseUrl}${ApiConstants.loginPath}';
+    test('Dio preserves the version prefix for an explicit device URL', () {
+      final options = Options(method: 'POST').compose(
+        BaseOptions(baseUrl: deviceBaseUrl),
+        ApiConstants.loginPath,
+      );
       expect(
-        physicalLoginUrl,
-        equals('http://192.168.1.36:3000/api/v1/auth/login'),
+        options.uri.toString(),
+        equals('$deviceBaseUrl/auth/login'),
       );
     });
 
@@ -86,17 +101,25 @@ void main() {
     });
 
     test('baseUrl alias matches defaultBaseUrl', () {
-      expect(ApiConstants.baseUrl, equals(ApiConstants.defaultBaseUrl));
+      if (explicitUrl.isEmpty &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          physical) {
+        expect(() => ApiConstants.baseUrl, throwsStateError);
+        expect(() => ApiConstants.defaultBaseUrl, throwsStateError);
+      } else {
+        expect(ApiConstants.baseUrl, equals(ApiConstants.defaultBaseUrl));
+      }
     });
 
     test('DioClient respects physical device base URL override', () {
       final mockStorage = _MockSecureStorageService();
       final dio = DioClient.create(
         secureStorageService: mockStorage,
-        baseUrl: ApiConstants.physicalDeviceBaseUrl,
+        baseUrl: deviceBaseUrl,
       );
 
-      expect(dio.options.baseUrl, equals('http://192.168.1.36:3000/api/v1'));
+      expect(dio.options.baseUrl, equals(deviceBaseUrl));
     });
 
     test('DioClient respects emulator base URL override', () {
@@ -109,31 +132,22 @@ void main() {
       expect(dio.options.baseUrl, equals('http://10.0.2.2:3000/api/v1'));
     });
 
-    test(
-      'defaultBaseUrl resolves according to current platform in test environment',
-      () {
-        final resolved = ApiConstants.defaultBaseUrl;
-        if (kIsWeb) {
-          expect(resolved, equals('http://localhost:3000/api/v1'));
+    for (final platform in TargetPlatform.values) {
+      test('resolves compile-time configuration on ${platform.name}', () {
+        debugDefaultTargetPlatformOverride = platform;
+        if (explicitUrl.isNotEmpty) {
+          expect(ApiConstants.baseUrl, explicitUrl);
+        } else if (!kIsWeb && platform == TargetPlatform.android && physical) {
+          expect(() => ApiConstants.baseUrl, throwsStateError);
         } else {
-          switch (defaultTargetPlatform) {
-            case TargetPlatform.android:
-              expect(
-                resolved,
-                anyOf(
-                  equals('http://10.0.2.2:3000/api/v1'),
-                  equals('http://192.168.1.36:3000/api/v1'),
-                ),
-              );
-            case TargetPlatform.iOS:
-            case TargetPlatform.windows:
-            case TargetPlatform.macOS:
-            case TargetPlatform.linux:
-            case TargetPlatform.fuchsia:
-              expect(resolved, equals('http://localhost:3000/api/v1'));
-          }
+          expect(
+            ApiConstants.baseUrl,
+            !kIsWeb && platform == TargetPlatform.android
+                ? ApiConstants.emulatorBaseUrl
+                : ApiConstants.localhostBaseUrl,
+          );
         }
-      },
-    );
+      });
+    }
   });
 }

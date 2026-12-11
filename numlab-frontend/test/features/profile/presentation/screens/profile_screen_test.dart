@@ -8,6 +8,7 @@ import 'package:numlab_frontend/core/router/app_router.dart';
 import 'package:numlab_frontend/features/auth/domain/entities/user.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/profile/presentation/profile_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/account_information_screen.dart';
 
 class MockAuthBloc extends Fake implements AuthBloc {
   MockAuthBloc(this._initialState) {
@@ -60,11 +61,14 @@ void main() {
 
   Widget buildTestableProfileScreen({
     MockAuthBloc? bloc,
+    bool account = false,
   }) {
     return MaterialApp(
       home: BlocProvider<AuthBloc>.value(
         value: bloc ?? mockAuthBloc,
-        child: const ProfileScreen(),
+        child: account
+            ? const AccountInformationScreen()
+            : const ProfileScreen(),
       ),
     );
   }
@@ -74,56 +78,42 @@ void main() {
       mockAuthBloc = MockAuthBloc(AuthAuthenticated(user: tUser));
     });
 
-    testWidgets('renders all authenticated user details and action buttons', (
+    testWidgets('renders supported profile information and action buttons', (
       tester,
     ) async {
       await tester.pumpWidget(buildTestableProfileScreen());
 
       expect(find.byKey(const Key('profile_screen')), findsOneWidget);
-      expect(find.text('User Profile'), findsOneWidget);
+      expect(find.text(tUser.displayName), findsOneWidget);
 
-      // Verify all domain user fields displayed
-      expect(find.byKey(const Key('profile_user_id')), findsOneWidget);
-      expect(find.text('ID: usr_7890_abcd'), findsOneWidget);
+      // Technical metadata is deliberately omitted from the profile UI.
+      expect(find.byKey(const Key('profile_user_id')), findsNothing);
+      expect(find.text('ID: usr_7890_abcd'), findsNothing);
 
       expect(find.byKey(const Key('profile_user_email')), findsOneWidget);
-      expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+      expect(find.text('euler@numlab.ai'), findsOneWidget);
 
-      expect(find.byKey(const Key('profile_user_verified')), findsOneWidget);
-      expect(find.text('Verified: true'), findsOneWidget);
-
-      expect(find.byKey(const Key('profile_created_at')), findsOneWidget);
-      expect(
-        find.text('Created: 2026-09-20T10:00:00.000Z'),
-        findsOneWidget,
-      );
-
-      expect(find.byKey(const Key('profile_last_login_at')), findsOneWidget);
+      expect(find.text('Account Information'), findsOneWidget);
+      expect(find.text('Preferences'), findsOneWidget);
+      expect(find.text('Help & Support'), findsOneWidget);
+      expect(find.byKey(const Key('profile_last_login_at')), findsNothing);
       expect(
         find.text('Last Login: 2026-09-27T08:30:00.000Z'),
-        findsOneWidget,
+        findsNothing,
       );
 
-      expect(find.byKey(const Key('profile_updated_at')), findsOneWidget);
+      expect(find.byKey(const Key('profile_updated_at')), findsNothing);
       expect(
         find.text('Updated: 2026-09-27T08:30:00.000Z'),
-        findsOneWidget,
+        findsNothing,
       );
 
-      // Action buttons
-      expect(find.byKey(const Key('profile_refresh_button')), findsOneWidget);
-      expect(
-        find.byKey(const Key('profile_refresh_icon_button')),
-        findsOneWidget,
-      );
+      expect(find.byType(RefreshIndicator), findsOneWidget);
+      expect(find.byKey(const Key('profile_settings_button')), findsOneWidget);
       expect(find.byKey(const Key('profile_logout_button')), findsOneWidget);
-      expect(
-        find.byKey(const Key('profile_logout_all_button')),
-        findsOneWidget,
-      );
     });
 
-    testWidgets('renders fallback placeholder for null optional timestamps', (
+    testWidgets('shows legacy identity without optional technical timestamps', (
       tester,
     ) async {
       final userWithNullTimestamps = User(
@@ -138,18 +128,23 @@ void main() {
       );
       await tester.pumpWidget(buildTestableProfileScreen());
 
-      expect(find.text('Last Login: Never'), findsOneWidget);
-      expect(find.text('Updated: Never'), findsOneWidget);
-      expect(find.text('Verified: false'), findsOneWidget);
+      expect(find.text('Last Login: Never'), findsNothing);
+      expect(find.text('Updated: Not supplied'), findsNothing);
+      expect(find.text(userWithNullTimestamps.displayName), findsOneWidget);
+      expect(find.text(userWithNullTimestamps.email), findsOneWidget);
     });
 
     testWidgets(
-      'tapping refresh button or AppBar icon dispatches AuthGetCurrentUserRequested',
+      'pull-to-refresh dispatches AuthGetCurrentUserRequested on each completed refresh',
       (tester) async {
         await tester.pumpWidget(buildTestableProfileScreen());
 
         // Tap main refresh button
-        await tester.tap(find.byKey(const Key('profile_refresh_button')));
+        unawaited(
+          tester
+              .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+              .onRefresh(),
+        );
         await tester.pump();
 
         expect(
@@ -157,8 +152,14 @@ void main() {
           contains(const AuthGetCurrentUserRequested()),
         );
 
+        mockAuthBloc.emitState(AuthAuthenticated(user: tUser));
+        await tester.pumpAndSettle();
         // Tap AppBar refresh icon button
-        await tester.tap(find.byKey(const Key('profile_refresh_icon_button')));
+        unawaited(
+          tester
+              .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+              .onRefresh(),
+        );
         await tester.pump();
 
         expect(
@@ -175,7 +176,12 @@ void main() {
     ) async {
       await tester.pumpWidget(buildTestableProfileScreen());
 
+      await tester.ensureVisible(
+        find.byKey(const Key('profile_logout_button')),
+      );
       await tester.tap(find.byKey(const Key('profile_logout_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('profile_logout_confirm')));
       await tester.pump();
 
       expect(
@@ -187,9 +193,16 @@ void main() {
     testWidgets('tapping logout all button dispatches AuthLogoutAllRequested', (
       tester,
     ) async {
-      await tester.pumpWidget(buildTestableProfileScreen());
+      await tester.pumpWidget(buildTestableProfileScreen(account: true));
 
+      await _openLogoutAllMenu(tester);
+
+      await tester.ensureVisible(
+        find.byKey(const Key('profile_logout_all_button')),
+      );
       await tester.tap(find.byKey(const Key('profile_logout_all_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('profile_logout_confirm')));
       await tester.pump();
 
       expect(
@@ -273,13 +286,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('home_to_profile_button')), findsOneWidget);
+      expect(find.byKey(const Key('appbar_profile_button')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('home_to_profile_button')));
+      await tester.tap(find.byKey(const Key('appbar_profile_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_profile_open')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('profile_screen')), findsOneWidget);
-      expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+      expect(find.text('euler@numlab.ai'), findsOneWidget);
     });
 
     testWidgets('Profile user refresh updates displayed profile data live', (
@@ -298,10 +313,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+      expect(find.text('euler@numlab.ai'), findsOneWidget);
 
       // Tap refresh
-      await tester.tap(find.byKey(const Key('profile_refresh_button')));
+      unawaited(
+        tester
+            .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+            .onRefresh(),
+      );
       await tester.pump();
 
       expect(
@@ -321,10 +340,10 @@ void main() {
       mockAuthBloc.emitState(AuthAuthenticated(user: updatedUser));
       await tester.pumpAndSettle();
 
-      expect(find.text('Email: euler.updated@numlab.ai'), findsOneWidget);
+      expect(find.text('euler.updated@numlab.ai'), findsOneWidget);
       expect(
         find.text('Updated: 2026-09-27T10:00:00.000Z'),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -347,7 +366,12 @@ void main() {
       expect(find.byKey(const Key('profile_screen')), findsOneWidget);
 
       // User initiates logout from profile screen
+      await tester.ensureVisible(
+        find.byKey(const Key('profile_logout_button')),
+      );
       await tester.tap(find.byKey(const Key('profile_logout_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('profile_logout_confirm')));
       await tester.pump();
 
       expect(
@@ -387,7 +411,13 @@ void main() {
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
 
         // User initiates logout-all from profile screen
+        await _openLogoutAllMenu(tester);
+        await tester.ensureVisible(
+          find.byKey(const Key('profile_logout_all_button')),
+        );
         await tester.tap(find.byKey(const Key('profile_logout_all_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('profile_logout_confirm')));
         await tester.pump();
 
         expect(
@@ -405,7 +435,10 @@ void main() {
 
         final currentUri = appRouter.router.routeInformationProvider.value.uri;
         expect(currentUri.path, AppRoutes.login);
-        expect(currentUri.queryParameters['from'], AppRoutes.profile);
+        expect(
+          currentUri.queryParameters['from'],
+          AppRoutes.profile,
+        );
       },
     );
 
@@ -464,7 +497,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
-        expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+        expect(find.text('euler@numlab.ai'), findsOneWidget);
       },
     );
 
@@ -516,7 +549,9 @@ void main() {
         expect(find.byKey(const Key('profile_screen')), findsNothing);
 
         // Navigate to Profile via the banner Profile button (context.push)
-        await tester.tap(find.byKey(const Key('home_to_profile_button')));
+        await tester.tap(find.byKey(const Key('appbar_profile_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_profile_open')));
         await tester.pumpAndSettle();
 
         // Verify Profile is now visible
@@ -562,27 +597,40 @@ void main() {
         // 3. Router guard redirects to Home
         expect(find.byKey(const Key('login_screen')), findsNothing);
         expect(
-          find.byKey(const Key('authenticated_user_card')),
+          find.byKey(const Key('home_hero')),
           findsOneWidget,
         );
 
         // 4. Navigate from Home to Profile
-        await tester.tap(find.byKey(const Key('home_to_profile_button')));
+        await tester.tap(find.byKey(const Key('appbar_profile_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_profile_open')));
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
-        expect(find.text('Email: euler@numlab.ai'), findsOneWidget);
+        expect(find.text('euler@numlab.ai'), findsOneWidget);
 
         // 5. Refresh current user on Profile
-        await tester.tap(find.byKey(const Key('profile_refresh_button')));
+        unawaited(
+          tester
+              .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+              .onRefresh(),
+        );
         await tester.pump();
         expect(
           mockAuthBloc.recordedEvents,
           contains(const AuthGetCurrentUserRequested()),
         );
 
+        mockAuthBloc.emitState(AuthAuthenticated(user: tUser));
+        await tester.pumpAndSettle();
         // 6. User logs out from Profile
+        await tester.ensureVisible(
+          find.byKey(const Key('profile_logout_button')),
+        );
         await tester.tap(find.byKey(const Key('profile_logout_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('profile_logout_confirm')));
         await tester.pump();
         expect(
           mockAuthBloc.recordedEvents,
@@ -598,4 +646,14 @@ void main() {
       },
     );
   });
+}
+
+Future<void> _openLogoutAllMenu(WidgetTester tester) async {
+  if (find.byKey(const Key('account_settings_menu')).evaluate().isEmpty) {
+    await tester.ensureVisible(find.text('Account Information'));
+    await tester.tap(find.text('Account Information'));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(find.byKey(const Key('account_settings_menu')));
+  await tester.pumpAndSettle();
 }

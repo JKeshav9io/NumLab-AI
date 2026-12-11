@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/entities.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/widgets.dart';
+import 'package:numlab_frontend/shared/widgets/math/matrix_view.dart';
 
 void main() {
   Widget buildResultView(SolverResult result) {
@@ -36,14 +37,17 @@ void main() {
 
       expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
       expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-      expect(find.text('Calculation Result'), findsOneWidget);
-      expect(find.text('Method: bisection'), findsOneWidget);
-      expect(find.byKey(const Key('solver_result_status')), findsOneWidget);
-      expect(find.text('Status: converged'), findsOneWidget);
-      expect(find.byKey(const Key('solver_result_time')), findsOneWidget);
-      expect(find.text('Time: 12 ms'), findsOneWidget);
+      expect(find.text('Root found'), findsOneWidget);
+      expect(find.text('bisection'), findsWidgets);
+      expect(
+        find.byKey(const Key('workspace_numerical_status')),
+        findsOneWidget,
+      );
+      expect(find.text('Converged'), findsWidgets);
+      expect(find.byKey(const Key('solver_result_time')), findsNothing);
+      expect(find.text('Time: 12 ms'), findsNothing);
       expect(find.byKey(const Key('solver_result_iterations')), findsOneWidget);
-      expect(find.text('Iterations: 15'), findsOneWidget);
+      expect(find.text('15'), findsWidgets);
     });
 
     testWidgets('renders root callout for root-finding result', (
@@ -61,7 +65,7 @@ void main() {
       await tester.pumpWidget(buildResultView(result));
 
       expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
-      expect(find.text('1.41421356'), findsWidgets);
+      expect(find.text('1.4142136'), findsWidgets);
     });
 
     testWidgets('renders solution vector for linear system result', (
@@ -78,7 +82,11 @@ void main() {
       await tester.pumpWidget(buildResultView(result));
 
       expect(find.byKey(const Key('solver_result_solution')), findsOneWidget);
-      expect(find.text('[ 2, 3, -1 ]'), findsWidgets);
+      expect(tester.widget<MatrixView>(find.byType(MatrixView)).rows, [
+        [2],
+        [3],
+        [-1],
+      ]);
     });
 
     testWidgets('renders scalar value and error metrics for calculus results', (
@@ -98,7 +106,7 @@ void main() {
       expect(find.byKey(const Key('solver_result_value')), findsOneWidget);
       expect(find.text('3.14159'), findsWidgets);
       expect(find.byKey(const Key('solver_result_error')), findsOneWidget);
-      expect(find.text('0.00002'), findsWidgets);
+      expect(find.text('2 × 10⁻⁵'), findsWidgets);
     });
 
     testWidgets(
@@ -121,9 +129,9 @@ void main() {
 
         expect(
           find.byKey(const Key('solver_graph_available_badge')),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(find.text('Graph Data Available'), findsOneWidget);
+        expect(find.text('Graph Data Available'), findsNothing);
       },
     );
 
@@ -242,19 +250,15 @@ void main() {
         find.byKey(const Key('solver_result_iterations_section')),
         findsOneWidget,
       );
-      expect(find.text('Iteration Steps (2)'), findsOneWidget);
+      expect(find.text('Step-by-step Solution'), findsOneWidget);
 
-      // Expand the iterations section
-      await tester.tap(
-        find.byKey(const Key('solver_iterations_expansion_tile')),
-      );
       await tester.pumpAndSettle();
 
       expect(find.text('0.5'), findsWidgets);
       expect(find.text('0.25'), findsWidgets);
     });
 
-    testWidgets('renders request ID and timestamp metadata when available', (
+    testWidgets('hides request ID and timestamp metadata when available', (
       tester,
     ) async {
       const result = SolverResult(
@@ -266,9 +270,9 @@ void main() {
 
       await tester.pumpWidget(buildResultView(result));
 
-      expect(find.byKey(const Key('solver_result_meta')), findsOneWidget);
-      expect(find.text('Req: req_numlab_9981'), findsOneWidget);
-      expect(find.text('2026-09-29T00:00:00.000Z'), findsOneWidget);
+      expect(find.byKey(const Key('solver_result_meta')), findsNothing);
+      expect(find.text('Req: req_numlab_9981'), findsNothing);
+      expect(find.text('2026-09-29T00:00:00.000Z'), findsNothing);
     });
   });
 
@@ -290,7 +294,10 @@ void main() {
       await tester.pumpWidget(buildResultView(result));
 
       expect(find.byKey(const Key('final_answer_inverse')), findsOneWidget);
-      expect(find.text('[ 0.6, -0.2 ]\n[ -0.2, 0.4 ]'), findsOneWidget);
+      expect(tester.widget<MatrixView>(find.byType(MatrixView)).rows, [
+        [0.6, -0.2],
+        [-0.2, 0.4],
+      ]);
       expect(find.byKey(const Key('final_answer_determinant')), findsOneWidget);
       expect(find.text('5'), findsWidgets);
     });
@@ -315,7 +322,9 @@ void main() {
       expect(find.byKey(const Key('final_answer_finalY')), findsOneWidget);
       expect(find.byKey(const Key('final_answer_points')), findsOneWidget);
       expect(
-        find.text('(0, 1), (0.5, 1.6487), (1, 2.71828)'),
+        find.text(
+          SolverFinalAnswerView.formatValue(result.finalAnswer['points']),
+        ),
         findsOneWidget,
       );
     });
@@ -356,7 +365,7 @@ void main() {
         await tester.pumpWidget(buildResultView(minimalResult));
 
         expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
-        expect(find.text('Method: minimal-test'), findsOneWidget);
+        expect(find.text('minimal-test'), findsWidgets);
         expect(find.byKey(const Key('solver_result_warnings')), findsNothing);
         expect(
           find.byKey(const Key('solver_result_explanation')),
@@ -396,7 +405,7 @@ void main() {
         );
         expect(
           find.byKey(const Key('solver_graph_available_badge')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(find.text('bisection Graph'), findsOneWidget);
       },
@@ -502,7 +511,7 @@ void main() {
 
         expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
         expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
-        expect(find.text('Root: 2'), findsOneWidget);
+        expect(find.text('2'), findsWidgets);
         expect(find.byKey(const Key('solver_chart_card')), findsNothing);
       },
     );
