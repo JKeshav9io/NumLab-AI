@@ -139,16 +139,20 @@ final class HistoryDetailLoaded extends HistoryState {
   List<Object?> get props => [run, runs, pagination];
 }
 
+enum HistoryOperation { load, refresh, loadMore }
+
 /// State representing a failure in history operations.
 final class HistoryError extends HistoryState {
   const HistoryError({
     required this.failure,
+    this.operation = HistoryOperation.load,
     this.runs = const [],
     this.pagination,
   });
 
   /// The domain failure explaining the error.
   final Failure failure;
+  final HistoryOperation operation;
 
   /// Maintained runs to avoid throwing away loaded content on non-fatal/pagination failures.
   final List<HistoryRun> runs;
@@ -160,5 +164,5 @@ final class HistoryError extends HistoryState {
   String get message => failure.message;
 
   @override
-  List<Object?> get props => [failure, runs, pagination];
+  List<Object?> get props => [failure, operation, runs, pagination];
 }

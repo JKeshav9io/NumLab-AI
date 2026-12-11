@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:numlab_frontend/core/theme/app_spacing.dart';
 import 'package:numlab_frontend/features/reports/domain/entities/pdf_report.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 /// Isolates the platform viewer so workflow tests need no native PDF engine.
@@ -66,7 +67,7 @@ class ReportPreviewLoading extends StatelessWidget {
       child: const Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          CircularProgressIndicator(),
+          AppLoadingIndicator(label: 'Opening PDF...'),
           SizedBox(height: AppSpacing.md),
           Text('Opening PDF…'),
         ],
@@ -86,7 +87,11 @@ class ReportPreviewMessage extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: Semantics(
         liveRegion: true,
-        child: Text(message, textAlign: TextAlign.center),
+        child: AppStatePanel(
+          title: 'PDF preview unavailable',
+          message: message,
+          icon: Icons.description_outlined,
+        ),
       ),
     ),
   );

@@ -1,5 +1,8 @@
 import 'package:equatable/equatable.dart';
+import 'package:fpdart/fpdart.dart';
+import 'package:numlab_frontend/core/error/failures.dart';
 import 'package:numlab_frontend/features/explanations/domain/entities/entities.dart';
+import 'package:numlab_frontend/features/explanations/domain/entities/explanation_update.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_result.dart';
 
 /// Sealed hierarchy of all explanation events handled by `ExplanationBloc`.
@@ -53,6 +56,22 @@ final class ExplanationWaitElapsed extends ExplanationEvent {
 
   final int requestVersion;
 
+  @override
+  List<Object?> get props => [requestVersion];
+}
+
+/// Internal data notification for one generation; never starts another request.
+final class ExplanationStreamUpdated extends ExplanationEvent {
+  const ExplanationStreamUpdated(this.requestVersion, this.update);
+  final int requestVersion;
+  final Either<Failure, ExplanationUpdate> update;
+  @override
+  List<Object?> get props => [requestVersion, update];
+}
+
+final class ExplanationStreamEnded extends ExplanationEvent {
+  const ExplanationStreamEnded(this.requestVersion);
+  final int requestVersion;
   @override
   List<Object?> get props => [requestVersion];
 }

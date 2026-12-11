@@ -1,12 +1,17 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:numlab_frontend/core/router/app_router.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
+import 'package:numlab_frontend/core/theme/theme.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/reports/presentation/bloc/bloc.dart';
+import 'package:numlab_frontend/features/reports/presentation/bloc/report_delivery_bloc.dart';
 import 'package:numlab_frontend/features/reports/presentation/services/report_preview_renderer.dart';
+import 'package:numlab_frontend/features/reports/presentation/widgets/report_delivery_actions.dart';
 import 'package:numlab_frontend/injection_container.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 /// In-memory navigation context, borrowing the detail action's BLoC lifetime.
 /// Contains no second PDF model, serialized bytes, or persistence mechanism.
@@ -15,11 +20,13 @@ class ReportPreviewSession {
     required this.runId,
     required this.ownerId,
     required this.bloc,
+    this.deliveryBloc,
   });
 
   final String runId;
   final String ownerId;
   final ReportBloc bloc;
+  final ReportDeliveryBloc? deliveryBloc;
 
   bool get hasPersistedRunId => RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
@@ -43,8 +50,8 @@ class ReportPreviewPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     key: const Key('report_preview_screen'),
-    appBar: AppBar(
-      title: const Text('PDF preview'),
+    appBar: AppAppBar(
+      title: 'PDF preview',
       leading: IconButton(
         key: const Key('report_preview_back'),
         tooltip: 'Back to calculation',
@@ -75,9 +82,8 @@ class ReportPreviewPage extends StatelessWidget {
         return BlocBuilder<ReportBloc, ReportState>(
           bloc: source.bloc,
           builder: (context, state) {
-            if (source.bloc.isClosed ||
-                state is! ReportSuccess ||
-                state.runId != runId) {
+            if (source.bloc.isClosed) return _unavailable;
+            if (state is! ReportSuccess || state.runId != runId) {
               return _unavailable;
             }
             final report = state.report;
@@ -88,28 +94,69 @@ class ReportPreviewPage extends StatelessWidget {
               );
             }
             final filename = report.filename;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (filename != null && filename.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    child: Text(
-                      filename,
-                      key: const Key('report_preview_filename'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium,
+            final delivery = source.deliveryBloc;
+            return LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                key: const Key('report_preview_scroll'),
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AppSection(
+                      title: 'Numerical solution report',
+                      subtitle: 'The generated PDF for your saved calculation.',
+                      trailing: const AppBadge(
+                        label: 'PDF document',
+                        icon: Icons.picture_as_pdf_outlined,
+                      ),
+                      child: filename != null && filename.isNotEmpty
+                          ? SelectableText(
+                              filename,
+                              key: const Key('report_preview_filename'),
+                            )
+                          : const Text('No filename was supplied.'),
                     ),
-                  ),
-                Expanded(
-                  child: sl<ReportPreviewRenderer>().build(
-                    context,
-                    runId: runId,
-                    report: report,
-                  ),
+                    const AppGap(),
+                    AppCard(
+                      padding: EdgeInsets.zero,
+                      child: SizedBox(
+                        height: math.max(
+                          AppDimensions.compactWidth,
+                          constraints.maxHeight * .55,
+                        ),
+                        child: ClipRRect(
+                          borderRadius: AppRadii.card,
+                          child: sl<ReportPreviewRenderer>().build(
+                            context,
+                            runId: runId,
+                            report: report,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const AppGap(),
+                    if (delivery != null && !delivery.isClosed)
+                      MultiBlocProvider(
+                        providers: [
+                          BlocProvider<ReportBloc>.value(value: source.bloc),
+                          BlocProvider<ReportDeliveryBloc>.value(
+                            value: delivery,
+                          ),
+                        ],
+                        child: ReportDeliveryActions(
+                          runId: runId,
+                          ownerId: source.ownerId,
+                          report: report,
+                        ),
+                      ),
+                    const AppGap(extent: AppSpacing.sm),
+                    Text(
+                      'Document pages keep their original colors. Pinch or scroll to read.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                 ),
-              ],
+              ),
             );
           },
         );

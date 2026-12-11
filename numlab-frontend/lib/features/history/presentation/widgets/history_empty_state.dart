@@ -1,49 +1,25 @@
 import 'package:flutter/material.dart';
-import 'package:numlab_frontend/core/theme/app_colors.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
-import 'package:numlab_frontend/core/theme/app_typography.dart';
+import 'package:go_router/go_router.dart';
+import 'package:numlab_frontend/core/router/app_router.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
-/// Minimal placeholder widget displayed when the user has zero historical calculation runs.
 class HistoryEmptyState extends StatelessWidget {
   const HistoryEmptyState({super.key = const Key('history_empty_state')});
 
   @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.08),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.history,
-                size: 56,
-                color: AppColors.primary,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            const Text(
-              'No history yet',
-              key: Key('history_empty_title'),
-              textAlign: TextAlign.center,
-              style: AppTypography.titleMedium,
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            const Text(
-              'Calculation runs and mathematical solutions you perform will appear here.',
-              key: Key('history_empty_subtitle'),
-              textAlign: TextAlign.center,
-              style: AppTypography.bodyMedium,
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => Center(
+    child: AppStatePanel(
+      key: const Key('history_empty_subtitle'),
+      title: 'No calculations yet',
+      message:
+          'Your saved calculations will appear here after you start solving problems.',
+      icon: Icons.history,
+      action: AppButton(
+        key: const Key('history_explore_button'),
+        label: 'Start Exploring',
+        icon: Icons.explore_outlined,
+        onPressed: () => context.go(AppRoutes.explorer),
       ),
-    );
-  }
+    ),
+  );
 }

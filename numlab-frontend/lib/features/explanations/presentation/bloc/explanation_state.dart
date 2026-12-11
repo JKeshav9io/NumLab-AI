@@ -25,7 +25,13 @@ final class ExplanationInitial extends ExplanationState {
 
 /// State emitted while an explanation request is actively running.
 final class ExplanationLoading extends ExplanationState {
-  const ExplanationLoading({this.previousExplanation, this.isSlow = false});
+  const ExplanationLoading({
+    this.previousExplanation,
+    this.isSlow = false,
+    this.partialText = '',
+  });
+
+  final String partialText;
 
   /// Whether the request has remained pending long enough for extra feedback.
   final bool isSlow;
@@ -34,7 +40,7 @@ final class ExplanationLoading extends ExplanationState {
   final AiExplanationResult? previousExplanation;
 
   @override
-  List<Object?> get props => [previousExplanation, isSlow];
+  List<Object?> get props => [previousExplanation, isSlow, partialText];
 }
 
 /// State emitted upon a successful AI explanation request.
@@ -55,7 +61,10 @@ final class ExplanationFailure extends ExplanationState {
   const ExplanationFailure({
     required this.failure,
     this.previousExplanation,
+    this.partialText = '',
   });
+
+  final String partialText;
 
   /// The domain failure describing the error.
   final Failure failure;
@@ -91,5 +100,5 @@ final class ExplanationFailure extends ExplanationState {
   String get message => failure.message;
 
   @override
-  List<Object?> get props => [failure, previousExplanation];
+  List<Object?> get props => [failure, previousExplanation, partialText];
 }
