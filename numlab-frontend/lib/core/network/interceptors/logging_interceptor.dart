@@ -22,7 +22,11 @@ class DebugLoggingInterceptor extends Interceptor {
   // Log only a route category and status, including for non-JSON failures.
   static String? _privateRoute(RequestOptions options) {
     final path = options.uri.path.replaceFirst(RegExp(r'/$'), '');
-    if (path == '/explain' || path.endsWith('/explain')) return '/explain';
+    if (path == '/explain' ||
+        path.endsWith('/explain') ||
+        path.contains('/explain/')) {
+      return '/explain';
+    }
     if (path.contains('/auth/')) return '/auth';
     if (path.contains('/reports/')) return '/reports';
     if (path.endsWith('/users/me') || path.contains('/users/me/')) {
@@ -81,6 +85,13 @@ class DebugLoggingInterceptor extends Interceptor {
     return data;
   }
 
+  /// Keeps debug logs useful without dumping full solver response payloads.
+  static String truncateForLog(dynamic data, {int maxLength = 300}) {
+    final text = data.toString();
+    if (text.length <= maxLength) return text;
+    return '${text.substring(0, maxLength)}…';
+  }
+
   /// Redacts sensitive headers such as Authorization and Cookies.
   static Map<String, dynamic> redactHeaders(Map<String, dynamic> headers) {
     final sanitized = <String, dynamic>{};
@@ -129,7 +140,7 @@ class DebugLoggingInterceptor extends Interceptor {
       }
       final safeData = redactData(response.data);
       _logger.i(
-        '<-- ${response.statusCode} ${response.requestOptions.uri}\nData: $safeData',
+        '<-- ${response.statusCode} ${response.requestOptions.uri}\nData: ${truncateForLog(safeData)}',
       );
     }
     super.onResponse(response, handler);
@@ -245,7 +256,7 @@ class DebugLoggingInterceptor extends Interceptor {
     final rawDetails = extractErrorDetails(responseData);
     final sanitizedDetails = redactData(rawDetails);
     if (_isUsefulDetails(sanitizedDetails)) {
-      buffer.write('\ndetails: $sanitizedDetails');
+      buffer.write('\ndetails: ${truncateForLog(sanitizedDetails)}');
     }
 
     return buffer.toString();
@@ -297,7 +308,7 @@ class DebugLoggingInterceptor extends Interceptor {
       } else {
         final safeResponseData = redactData(err.response?.data);
         _logger.e(
-          '<-- ERROR [${err.response?.statusCode}] ${err.requestOptions.uri}\nMessage: ${err.message}\nResponse: $safeResponseData',
+          '<-- ERROR [${err.response?.statusCode}] ${err.requestOptions.uri}\nMessage: ${err.message}\nResponse: ${truncateForLog(safeResponseData)}',
           error: err.error,
           stackTrace: err.stackTrace,
         );

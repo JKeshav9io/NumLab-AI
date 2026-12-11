@@ -6,7 +6,13 @@ import 'package:go_router/go_router.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/auth/presentation/screens/screens.dart';
 import 'package:numlab_frontend/features/history/presentation/pages/pages.dart';
+import 'package:numlab_frontend/features/profile/presentation/bloc/preferences_bloc.dart';
 import 'package:numlab_frontend/features/profile/presentation/profile_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/about_numlab_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/account_information_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/edit_name_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/help_support_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/preferences_screen.dart';
 import 'package:numlab_frontend/features/reports/presentation/pages/report_preview_page.dart';
 import 'package:numlab_frontend/features/solvers/domain/models/models.dart';
 import 'package:numlab_frontend/features/solvers/presentation/bloc/bloc.dart';
@@ -16,12 +22,20 @@ import 'package:numlab_frontend/injection_container.dart';
 /// Central application route constants and path utilities.
 abstract final class AppRoutes {
   static const String home = '/';
+
+  /// Discovery is a view of the existing Home route, not a new route.
+  static const String explorer = '/?view=explore';
   static const String login = '/login';
   static const String register = '/register';
   static const String solverPrefix = '/solver';
   static const String workspacePrefix = '/workspace';
   static const String history = '/history';
   static const String profile = '/profile';
+  static const String accountInformation = '$profile/account';
+  static const String editName = '$accountInformation/edit-name';
+  static const String preferences = '$profile/preferences';
+  static const String help = '$profile/help';
+  static const String about = '$profile/about';
 
   /// Builds a history detail path for the specified [runId].
   static String historyDetail(String runId) => '$history/$runId';
@@ -95,13 +109,16 @@ class AppRouter {
       initialLocation: initialLocation ?? AppRoutes.home,
       refreshListenable: _refreshStream,
       redirect: _authGuardRedirect,
+      observers: [_historyObserver],
       routes: [
         GoRoute(
           path: AppRoutes.home,
           name: 'home',
           builder: (context, state) => BlocProvider.value(
             value: _authBloc,
-            child: const HomeScreen(),
+            child: HomeScreen(
+              showExplorer: state.uri.queryParameters['view'] == 'explore',
+            ),
           ),
         ),
         GoRoute(
@@ -115,6 +132,9 @@ class AppRouter {
               child: SolverWorkspaceScreen(
                 categoryId: categoryId,
                 initialMethodId: methodId,
+                preferredMethodId: sl.isRegistered<PreferencesBloc>()
+                    ? sl<PreferencesBloc>().state.preferences.defaultMethodId
+                    : null,
               ),
             );
           },
@@ -154,11 +174,45 @@ class AppRouter {
             value: _authBloc,
             child: const ProfileScreen(),
           ),
+          routes: [
+            GoRoute(
+              path: 'account',
+              builder: (context, state) => BlocProvider.value(
+                value: _authBloc,
+                child: const AccountInformationScreen(),
+              ),
+              routes: [
+                GoRoute(
+                  path: 'edit-name',
+                  builder: (context, state) => BlocProvider.value(
+                    value: _authBloc,
+                    child: const EditNameScreen(),
+                  ),
+                ),
+              ],
+            ),
+            GoRoute(
+              path: 'preferences',
+              builder: (context, state) => BlocProvider.value(
+                value: sl<PreferencesBloc>(),
+                child: const PreferencesScreen(),
+              ),
+            ),
+            GoRoute(
+              path: 'help',
+              builder: (context, state) => const HelpSupportScreen(),
+            ),
+            GoRoute(
+              path: 'about',
+              builder: (context, state) => const AboutNumlabScreen(),
+            ),
+          ],
         ),
         GoRoute(
           path: AppRoutes.history,
           name: 'history',
-          builder: (context, state) => const HistoryPage(),
+          builder: (context, state) =>
+              HistoryPage(routeObserver: _historyObserver),
           routes: [
             GoRoute(
               path: ':runId',
@@ -195,6 +249,7 @@ class AppRouter {
   }
 
   final AuthBloc _authBloc;
+  final _historyObserver = RouteObserver<ModalRoute<dynamic>>();
   late final GoRouterRefreshStream _refreshStream;
   late final GoRouter _router;
 

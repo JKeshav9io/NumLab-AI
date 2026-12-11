@@ -34,6 +34,7 @@ class SecureStorageServiceImpl implements SecureStorageService {
 
   static const String _accessTokenKey = 'numlab_access_token';
   static const String _refreshTokenKey = 'numlab_refresh_token';
+  static const String preferencesKey = 'numlab_preferences';
 
   @override
   Future<void> saveTokens({
@@ -73,8 +74,17 @@ class SecureStorageServiceImpl implements SecureStorageService {
         _storage.delete(key: _refreshTokenKey),
       ]);
     } on Object catch (_) {
+      String? preferences;
+      try {
+        preferences = await _storage.read(key: preferencesKey);
+      } on Object {
+        // Unreadable encrypted settings cannot be recovered as plaintext.
+      }
       try {
         await _storage.deleteAll();
+        if (preferences != null) {
+          await _storage.write(key: preferencesKey, value: preferences);
+        }
       } on Object catch (_) {
         // Silently handle if storage deletion fails
       }
