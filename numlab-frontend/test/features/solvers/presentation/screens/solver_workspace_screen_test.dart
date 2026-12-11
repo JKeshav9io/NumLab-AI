@@ -15,6 +15,8 @@ import 'package:numlab_frontend/features/solvers/domain/usecases/usecases.dart';
 import 'package:numlab_frontend/features/solvers/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/solvers/presentation/screens/screens.dart';
 
+import '../../../../support/workspace_test_support.dart';
+
 class MockExecuteSolverUseCase extends Fake implements ExecuteSolverUseCase {
   FutureOr<Either<Failure, SolverResult>> Function({
     required String solverId,
@@ -133,6 +135,7 @@ void main() {
     Widget buildWorkspace({
       required String categoryId,
       String? initialMethodId,
+      String? preferredMethodId,
       Size screenSize = const Size(800, 900),
     }) {
       return MaterialApp(
@@ -143,10 +146,50 @@ void main() {
             child: SolverWorkspaceScreen(
               categoryId: categoryId,
               initialMethodId: initialMethodId,
+              preferredMethodId: preferredMethodId,
             ),
           ),
         ),
       );
+    }
+
+    for (final choice in [
+      (explicit: null, preferred: 'secant', expected: 'secant'),
+      (explicit: 'bisection', preferred: 'secant', expected: 'bisection'),
+      (explicit: null, preferred: 'simpson13', expected: 'bisection'),
+      (explicit: null, preferred: 'removed', expected: 'bisection'),
+      (
+        explicit: 'invalid-explicit',
+        preferred: 'secant',
+        expected: 'bisection',
+      ),
+    ]) {
+      testWidgets('default method respects route/category boundaries $choice', (
+        tester,
+      ) async {
+        solverFormBloc = SolverFormBloc(
+          executeSolverUseCase: mockExecuteSolverUseCase,
+        );
+        await tester.pumpWidget(
+          buildWorkspace(
+            categoryId: 'root-finding',
+            initialMethodId: choice.explicit,
+            preferredMethodId: choice.preferred,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(solverFormBloc.state.config?.id, choice.expected);
+        // A changed preference on the same retained workspace does not switch it.
+        await tester.pumpWidget(
+          buildWorkspace(
+            categoryId: 'root-finding',
+            initialMethodId: choice.explicit,
+            preferredMethodId: 'newtonRaphson',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(solverFormBloc.state.config?.id, choice.expected);
+      });
     }
 
     testWidgets(
@@ -299,7 +342,9 @@ void main() {
         routes: [
           GoRoute(
             path: AppRoutes.home,
-            builder: (context, state) => const HomeScreen(),
+            builder: (context, state) => HomeScreen(
+              showExplorer: state.uri.queryParameters['view'] == 'explore',
+            ),
           ),
           GoRoute(
             path: '${AppRoutes.workspacePrefix}/:categoryId',
@@ -336,7 +381,7 @@ void main() {
     }
 
     testWidgets(
-      'Flow 1: Root Finding (Bisection) Home → Category → Workspace → Solve → Result & Curve Graph',
+      'Flow 1: Root Finding (Bisection) Home â†’ Category â†’ Workspace â†’ Solve â†’ Result & Curve Graph',
       (tester) async {
         solverFormBloc = SolverFormBloc(
           executeSolverUseCase: mockExecuteSolverUseCase,
@@ -365,10 +410,10 @@ void main() {
         await tester.pumpWidget(buildFlowApp(initialLocation: AppRoutes.home));
         await tester.pumpAndSettle();
 
-        // 1. Home screen shows Root Finding category
-        final rootCard = find.byKey(
-          Key('category_card_${SolverCategory.rootFinding.id}'),
-        );
+        // 1. Home opens the existing explorer, then the real method workspace
+        await tester.tap(find.byKey(const Key('home_explore_button')));
+        await tester.pumpAndSettle();
+        final rootCard = find.byKey(const Key('discovery_method_bisection'));
         expect(rootCard, findsOneWidget);
         await tester.tap(rootCard);
         await tester.pumpAndSettle();
@@ -404,17 +449,19 @@ void main() {
 
         // 5. Result and Graph verified
         expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
+        await selectWorkspaceView(tester, 'Graph');
         expect(find.byKey(const Key('solver_chart_card')), findsOneWidget);
         expect(
           find.byKey(const Key('curve_chart_repaint_boundary')),
           findsOneWidget,
         );
-        expect(find.text('bisection Graph'), findsOneWidget);
+        expect(find.text('Function plot'), findsOneWidget);
+        expect(find.text('bisection'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'Flow 2: Linear Algebra (Gauss Elimination) Home → Category → Workspace → Solve → Result',
+      'Flow 2: Linear Algebra (Gauss Elimination) Home â†’ Category â†’ Workspace â†’ Solve â†’ Result',
       (tester) async {
         solverFormBloc = SolverFormBloc(
           executeSolverUseCase: mockExecuteSolverUseCase,
@@ -471,7 +518,7 @@ void main() {
     );
 
     testWidgets(
-      'Flow 3: Interpolation (Lagrange) Home → Category → Workspace → Solve → Result & Interpolation Chart',
+      'Flow 3: Interpolation (Lagrange) Home â†’ Category â†’ Workspace â†’ Solve â†’ Result & Interpolation Chart',
       (tester) async {
         solverFormBloc = SolverFormBloc(
           executeSolverUseCase: mockExecuteSolverUseCase,
@@ -529,6 +576,7 @@ void main() {
 
         expect(capturedSolverId, equals('lagrange'));
         expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
+        await selectWorkspaceView(tester, 'Graph');
         expect(find.byKey(const Key('solver_chart_card')), findsOneWidget);
         expect(
           find.byKey(const Key('interpolation_chart_repaint_boundary')),
@@ -538,7 +586,7 @@ void main() {
     );
 
     testWidgets(
-      'Flow 4: ODE (Euler) Home → Category → Workspace → Solve → Result & Curve Graph',
+      'Flow 4: ODE (Euler) Home â†’ Category â†’ Workspace â†’ Solve â†’ Result & Curve Graph',
       (tester) async {
         solverFormBloc = SolverFormBloc(
           executeSolverUseCase: mockExecuteSolverUseCase,
@@ -587,6 +635,7 @@ void main() {
 
         expect(capturedSolverId, equals('euler'));
         expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
+        await selectWorkspaceView(tester, 'Graph');
         expect(
           find.byKey(const Key('curve_chart_repaint_boundary')),
           findsOneWidget,
@@ -595,7 +644,7 @@ void main() {
     );
 
     testWidgets(
-      'Flow 5: Numerical Integration (Trapezoidal) Home → Category → Workspace → Solve → Result',
+      'Flow 5: Numerical Integration (Trapezoidal) Home â†’ Category â†’ Workspace â†’ Solve â†’ Result',
       (tester) async {
         solverFormBloc = SolverFormBloc(
           executeSolverUseCase: mockExecuteSolverUseCase,
@@ -644,7 +693,7 @@ void main() {
     );
 
     testWidgets(
-      'Flow 6: Differentiation (Function Finite Diff) Home → Category → Workspace → Solve → Result & Chart',
+      'Flow 6: Differentiation (Function Finite Diff) Home â†’ Category â†’ Workspace â†’ Solve â†’ Result & Chart',
       (tester) async {
         solverFormBloc = SolverFormBloc(
           executeSolverUseCase: mockExecuteSolverUseCase,
@@ -704,6 +753,7 @@ void main() {
 
         expect(capturedSolverId, equals('function-finite-difference'));
         expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
+        await selectWorkspaceView(tester, 'Graph');
         expect(
           find.byKey(const Key('differentiation_chart_repaint_boundary')),
           findsOneWidget,
