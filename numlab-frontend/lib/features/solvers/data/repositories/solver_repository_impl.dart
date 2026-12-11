@@ -15,11 +15,14 @@ class SolverRepositoryImpl implements SolverRepository {
   const SolverRepositoryImpl({
     required SolverRemoteDataSource remoteDataSource,
     SecureStorageService? secureStorageService,
+    void Function()? onRunSaved,
   }) : _remoteDataSource = remoteDataSource,
-       _secureStorageService = secureStorageService;
+       _secureStorageService = secureStorageService,
+       _onRunSaved = onRunSaved;
 
   final SolverRemoteDataSource _remoteDataSource;
   final SecureStorageService? _secureStorageService;
+  final void Function()? _onRunSaved;
 
   @override
   Future<Either<Failure, SolverResult>> solve({
@@ -35,6 +38,7 @@ class SolverRepositoryImpl implements SolverRepository {
         payload: payload,
         accessToken: token,
       );
+      if (result.runId != null) _onRunSaved?.call();
       return Right(result);
     } on Exception catch (e, stackTrace) {
       return Left(mapExceptionToFailure(e, stackTrace));

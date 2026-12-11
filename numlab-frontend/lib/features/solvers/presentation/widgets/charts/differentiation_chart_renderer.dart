@@ -1,18 +1,21 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:numlab_frontend/core/theme/app_colors.dart';
+import 'package:numlab_frontend/core/theme/app_motion.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_graph_data.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/chart_downsampler.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/chart_plot_bounds.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/chart_theme_adapter.dart';
 
 /// Renders tabular numerical differentiation data displaying:
 /// 1. Original input tabular dataset points (scatter dots)
 /// 2. Stencil evaluation points (highlighted stencil nodes)
 /// 3. Evaluated derivative coordinate point (distinct target dot)
-class DifferentiationChartRenderer extends StatelessWidget {
+class DifferentiationChartRenderer extends StatefulWidget {
   const DifferentiationChartRenderer({
     required this.data,
     this.height = 220,
+    this.workspaceStyle = false,
     super.key,
   });
 
@@ -21,34 +24,63 @@ class DifferentiationChartRenderer extends StatelessWidget {
 
   /// Height constraint for the chart canvas.
   final double height;
+  final bool workspaceStyle;
+
+  @override
+  State<DifferentiationChartRenderer> createState() =>
+      _DifferentiationChartRendererState();
+}
+
+class _DifferentiationChartRendererState
+    extends State<DifferentiationChartRenderer> {
+  late List<FlSpot> originalSpots;
+  late List<FlSpot> stencilSpots;
+  late FlSpot? derivativeSpot;
+  late ChartPlotBounds bounds;
+
+  void _prepare() {
+    originalSpots = ChartDownsampler.toOptimizedSpots(
+      widget.data.originalPoints,
+    );
+
+    stencilSpots = widget.data.stencilPoints
+        .where((p) => p.isValid)
+        .map((p) => FlSpot(p.x, p.y))
+        .toList(growable: false);
+
+    final derivativePoint = widget.data.derivativePoint;
+    derivativeSpot = (derivativePoint != null && derivativePoint.isValid)
+        ? FlSpot(derivativePoint.x, derivativePoint.y)
+        : null;
+
+    bounds = ChartPlotBounds(widget.data, xPadding: .06);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(DifferentiationChartRenderer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.data, widget.data)) _prepare();
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (data.isEmpty) {
+    if (widget.data.isEmpty) {
       return SizedBox(
-        height: height,
+        height: widget.height,
         child: const Center(
           child: Text(
-            'No differentiation plot data available',
+            'No differentiation plot widget.data available',
             key: Key('differentiation_chart_empty_text'),
           ),
         ),
       );
     }
-
-    final originalSpots = ChartDownsampler.toOptimizedSpots(
-      data.originalPoints,
-    );
-
-    final stencilSpots = data.stencilPoints
-        .where((p) => p.isValid)
-        .map((p) => FlSpot(p.x, p.y))
-        .toList(growable: false);
-
-    final derivativePoint = data.derivativePoint;
-    final derivativeSpot = (derivativePoint != null && derivativePoint.isValid)
-        ? FlSpot(derivativePoint.x, derivativePoint.y)
-        : null;
 
     final lineBars = <LineChartBarData>[];
     final seriesNames = <String>[];
@@ -59,17 +91,24 @@ class DifferentiationChartRenderer extends StatelessWidget {
       lineBars.add(
         LineChartBarData(
           spots: originalSpots,
-          isCurved: originalSpots.length > 2,
           curveSmoothness: 0.2,
-          color: AppColors.primary.withValues(alpha: 0.4),
+          color:
+              (widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.primary
+                      : AppColors.primary)
+                  .withValues(alpha: 0.4),
           barWidth: 1.5,
           dotData: FlDotData(
             getDotPainter: (spot, percent, barData, index) =>
                 FlDotCirclePainter(
                   radius: 3.5,
-                  color: AppColors.primary,
+                  color: (widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.primary
+                      : AppColors.primary),
                   strokeWidth: 1,
-                  strokeColor: Colors.white,
+                  strokeColor: widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.surface
+                      : Colors.white,
                 ),
           ),
         ),
@@ -87,9 +126,13 @@ class DifferentiationChartRenderer extends StatelessWidget {
             getDotPainter: (spot, percent, barData, index) =>
                 FlDotCirclePainter(
                   radius: 5.5,
-                  color: AppColors.accent,
+                  color: (widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.tertiary
+                      : AppColors.accent),
                   strokeWidth: 2,
-                  strokeColor: Colors.white,
+                  strokeColor: widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.surface
+                      : Colors.white,
                 ),
           ),
         ),
@@ -97,19 +140,23 @@ class DifferentiationChartRenderer extends StatelessWidget {
     }
 
     // Derivative point marker
-    if (derivativeSpot != null) {
-      seriesNames.add('Derivative Point');
+    if (derivativeSpot case final target?) {
+      seriesNames.add('Evaluation point');
       lineBars.add(
         LineChartBarData(
-          spots: [derivativeSpot],
+          spots: [target],
           barWidth: 0,
           dotData: FlDotData(
             getDotPainter: (spot, percent, barData, index) =>
                 FlDotCirclePainter(
                   radius: 6.5,
-                  color: AppColors.error,
+                  color: (widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.error
+                      : AppColors.error),
                   strokeWidth: 2,
-                  strokeColor: Colors.white,
+                  strokeColor: widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.surface
+                      : Colors.white,
                 ),
           ),
         ),
@@ -118,7 +165,7 @@ class DifferentiationChartRenderer extends StatelessWidget {
 
     if (lineBars.isEmpty) {
       return SizedBox(
-        height: height,
+        height: widget.height,
         child: const Center(
           child: Text(
             'No valid coordinate points to plot',
@@ -128,33 +175,10 @@ class DifferentiationChartRenderer extends StatelessWidget {
       );
     }
 
-    // Calculate axis bounds with 8% padding
-    var minX = data.minX;
-    var maxX = data.maxX;
-    var minY = data.minY;
-    var maxY = data.maxY;
-
-    if (minX == maxX) {
-      minX -= 1.0;
-      maxX += 1.0;
-    }
-    if (minY == maxY) {
-      minY -= 1.0;
-      maxY += 1.0;
-    }
-
-    final xSpan = (maxX - minX).abs();
-    final ySpan = (maxY - minY).abs();
-
-    final paddedMinX = minX - (xSpan * 0.06);
-    final paddedMaxX = maxX + (xSpan * 0.06);
-    final paddedMinY = minY - (ySpan * 0.08);
-    final paddedMaxY = maxY + (ySpan * 0.08);
-
     return RepaintBoundary(
       key: const Key('differentiation_chart_repaint_boundary'),
       child: SizedBox(
-        height: height,
+        height: widget.height,
         child: LineChart(
           LineChartData(
             lineTouchData: ChartThemeAdapter.buildTouchData(
@@ -167,18 +191,20 @@ class DifferentiationChartRenderer extends StatelessWidget {
             gridData: ChartThemeAdapter.buildGridData(context),
             titlesData: ChartThemeAdapter.buildTitlesData(
               context,
-              minX: paddedMinX,
-              maxX: paddedMaxX,
-              minY: paddedMinY,
-              maxY: paddedMaxY,
+              workspaceStyle: widget.workspaceStyle,
+              minX: bounds.minX,
+              maxX: bounds.maxX,
+              minY: bounds.minY,
+              maxY: bounds.maxY,
             ),
             borderData: ChartThemeAdapter.buildBorderData(context),
-            minX: paddedMinX,
-            maxX: paddedMaxX,
-            minY: paddedMinY,
-            maxY: paddedMaxY,
+            minX: bounds.minX,
+            maxX: bounds.maxX,
+            minY: bounds.minY,
+            maxY: bounds.maxY,
             lineBarsData: lineBars,
           ),
+          duration: AppMotion.duration(context, AppMotion.selection),
         ),
       ),
     );

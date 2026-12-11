@@ -1,18 +1,21 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:numlab_frontend/core/theme/app_colors.dart';
+import 'package:numlab_frontend/core/theme/app_motion.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_graph_data.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/chart_downsampler.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/chart_plot_bounds.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/chart_theme_adapter.dart';
 
 /// Renders multi-series interpolation graphs combining:
 /// 1. Continuous fitted polynomial / spline curve (smooth line)
 /// 2. Original input dataset nodes (prominent scatter dots)
 /// 3. Evaluated target predicted point (accent highlight marker)
-class InterpolationChartRenderer extends StatelessWidget {
+class InterpolationChartRenderer extends StatefulWidget {
   const InterpolationChartRenderer({
     required this.data,
     this.height = 220,
+    this.workspaceStyle = false,
     super.key,
   });
 
@@ -21,35 +24,64 @@ class InterpolationChartRenderer extends StatelessWidget {
 
   /// Height constraint for the chart canvas.
   final double height;
+  final bool workspaceStyle;
 
   @override
-  Widget build(BuildContext context) {
-    if (data.isEmpty) {
-      return SizedBox(
-        height: height,
-        child: const Center(
-          child: Text(
-            'No interpolation plot data available',
-            key: Key('interpolation_chart_empty_text'),
-          ),
-        ),
-      );
-    }
+  State<InterpolationChartRenderer> createState() =>
+      _InterpolationChartRendererState();
+}
 
+class _InterpolationChartRendererState
+    extends State<InterpolationChartRenderer> {
+  late List<FlSpot> curveSpots;
+  late List<FlSpot> originalSpots;
+  late FlSpot? predictedSpot;
+  late ChartPlotBounds bounds;
+
+  void _prepare() {
     // 1. Fitted curve series
-    final curveSpots = ChartDownsampler.toOptimizedSpots(data.sampledCurve);
+    curveSpots = ChartDownsampler.toOptimizedSpots(widget.data.sampledCurve);
 
     // 2. Original dataset points series
-    final originalSpots = data.originalPoints
+    originalSpots = widget.data.originalPoints
         .where((p) => p.isValid)
         .map((p) => FlSpot(p.x, p.y))
         .toList(growable: false);
 
     // 3. Predicted target point series
-    final predictedPoint = data.predictedPoint;
-    final predictedSpot = (predictedPoint != null && predictedPoint.isValid)
+    final predictedPoint = widget.data.predictedPoint;
+    predictedSpot = (predictedPoint != null && predictedPoint.isValid)
         ? FlSpot(predictedPoint.x, predictedPoint.y)
         : null;
+
+    bounds = ChartPlotBounds(widget.data, xPadding: .06);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(InterpolationChartRenderer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.data, widget.data)) _prepare();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.data.isEmpty) {
+      return SizedBox(
+        height: widget.height,
+        child: const Center(
+          child: Text(
+            'No interpolation plot widget.data available',
+            key: Key('interpolation_chart_empty_text'),
+          ),
+        ),
+      );
+    }
 
     final lineBars = <LineChartBarData>[];
     final seriesNames = <String>[];
@@ -60,9 +92,10 @@ class InterpolationChartRenderer extends StatelessWidget {
       lineBars.add(
         LineChartBarData(
           spots: curveSpots,
-          isCurved: curveSpots.length > 2 && curveSpots.length < 150,
           curveSmoothness: 0.2,
-          color: AppColors.primary,
+          color: (widget.workspaceStyle
+              ? Theme.of(context).colorScheme.primary
+              : AppColors.primary),
           barWidth: 2.2,
           dotData: const FlDotData(show: false),
         ),
@@ -80,9 +113,13 @@ class InterpolationChartRenderer extends StatelessWidget {
             getDotPainter: (spot, percent, barData, index) =>
                 FlDotCirclePainter(
                   radius: 4.5,
-                  color: AppColors.accent,
+                  color: (widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.tertiary
+                      : AppColors.accent),
                   strokeWidth: 1.5,
-                  strokeColor: Colors.white,
+                  strokeColor: widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.surface
+                      : Colors.white,
                 ),
           ),
         ),
@@ -90,19 +127,23 @@ class InterpolationChartRenderer extends StatelessWidget {
     }
 
     // Add predicted point marker
-    if (predictedSpot != null) {
+    if (predictedSpot case final target?) {
       seriesNames.add('Target Point');
       lineBars.add(
         LineChartBarData(
-          spots: [predictedSpot],
+          spots: [target],
           barWidth: 0,
           dotData: FlDotData(
             getDotPainter: (spot, percent, barData, index) =>
                 FlDotCirclePainter(
                   radius: 6,
-                  color: AppColors.error,
+                  color: (widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.error
+                      : AppColors.error),
                   strokeWidth: 2,
-                  strokeColor: Colors.white,
+                  strokeColor: widget.workspaceStyle
+                      ? Theme.of(context).colorScheme.surface
+                      : Colors.white,
                 ),
           ),
         ),
@@ -111,7 +152,7 @@ class InterpolationChartRenderer extends StatelessWidget {
 
     if (lineBars.isEmpty) {
       return SizedBox(
-        height: height,
+        height: widget.height,
         child: const Center(
           child: Text(
             'No valid coordinate points to plot',
@@ -121,33 +162,10 @@ class InterpolationChartRenderer extends StatelessWidget {
       );
     }
 
-    // Calculate axis bounds with 8% padding
-    var minX = data.minX;
-    var maxX = data.maxX;
-    var minY = data.minY;
-    var maxY = data.maxY;
-
-    if (minX == maxX) {
-      minX -= 1.0;
-      maxX += 1.0;
-    }
-    if (minY == maxY) {
-      minY -= 1.0;
-      maxY += 1.0;
-    }
-
-    final xSpan = (maxX - minX).abs();
-    final ySpan = (maxY - minY).abs();
-
-    final paddedMinX = minX - (xSpan * 0.06);
-    final paddedMaxX = maxX + (xSpan * 0.06);
-    final paddedMinY = minY - (ySpan * 0.08);
-    final paddedMaxY = maxY + (ySpan * 0.08);
-
     return RepaintBoundary(
       key: const Key('interpolation_chart_repaint_boundary'),
       child: SizedBox(
-        height: height,
+        height: widget.height,
         child: LineChart(
           LineChartData(
             lineTouchData: ChartThemeAdapter.buildTouchData(
@@ -160,18 +178,20 @@ class InterpolationChartRenderer extends StatelessWidget {
             gridData: ChartThemeAdapter.buildGridData(context),
             titlesData: ChartThemeAdapter.buildTitlesData(
               context,
-              minX: paddedMinX,
-              maxX: paddedMaxX,
-              minY: paddedMinY,
-              maxY: paddedMaxY,
+              workspaceStyle: widget.workspaceStyle,
+              minX: bounds.minX,
+              maxX: bounds.maxX,
+              minY: bounds.minY,
+              maxY: bounds.maxY,
             ),
             borderData: ChartThemeAdapter.buildBorderData(context),
-            minX: paddedMinX,
-            maxX: paddedMaxX,
-            minY: paddedMinY,
-            maxY: paddedMaxY,
+            minX: bounds.minX,
+            maxX: bounds.maxX,
+            minY: bounds.minY,
+            maxY: bounds.maxY,
             lineBarsData: lineBars,
           ),
+          duration: AppMotion.duration(context, AppMotion.selection),
         ),
       ),
     );

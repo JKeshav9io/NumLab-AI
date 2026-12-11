@@ -78,8 +78,8 @@ class SolverExplanationView extends StatelessWidget {
                       ),
                     ),
                     Expanded(
-                      child: Text(
-                        step,
+                      child: ExplanationContent(
+                        content: step,
                         key: Key('solver_explanation_step_$index'),
                         style: AppTypography.bodyMedium,
                       ),

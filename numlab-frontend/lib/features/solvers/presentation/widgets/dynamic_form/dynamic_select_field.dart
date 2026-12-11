@@ -9,6 +9,7 @@ class DynamicSelectField extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.errorText,
+    this.enabled = true,
     super.key,
   });
 
@@ -16,6 +17,7 @@ class DynamicSelectField extends StatelessWidget {
   final String? value;
   final String? errorText;
   final ValueChanged<String?> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +30,8 @@ class DynamicSelectField extends StatelessWidget {
       child: DropdownButtonFormField<String>(
         key: Key('field_${config.name}'),
         initialValue: options.any((opt) => opt.value == value) ? value : null,
+        isExpanded: true,
+        isDense: false,
         decoration: InputDecoration(
           labelText: labelText,
           helperText: config.helperText,
@@ -41,7 +45,7 @@ class DynamicSelectField extends StatelessWidget {
             child: Text(opt.label),
           );
         }).toList(),
-        onChanged: onChanged,
+        onChanged: enabled ? onChanged : null,
       ),
     );
   }

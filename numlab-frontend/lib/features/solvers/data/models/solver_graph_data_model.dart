@@ -32,15 +32,25 @@ abstract final class SolverGraphDataModel {
     if (list.isEmpty) return null;
 
     final validPoints = <CoordinatePoint>[];
+    final segments = <List<CoordinatePoint>>[];
+    var current = <CoordinatePoint>[];
     for (final item in list) {
       final point = CoordinatePoint.tryParse(item);
       if (point != null && point.isValid) {
         validPoints.add(point);
+        current.add(point);
+      } else if (current.isNotEmpty) {
+        segments.add(List.unmodifiable(current));
+        current = <CoordinatePoint>[];
       }
     }
+    if (current.isNotEmpty) segments.add(List.unmodifiable(current));
 
     if (validPoints.isEmpty) return null;
-    return CurveGraphData(points: List.unmodifiable(validPoints));
+    return CurveGraphData(
+      points: List.unmodifiable(validPoints),
+      segments: List.unmodifiable(segments),
+    );
   }
 
   /// Parses a map-based graphData payload into either [InterpolationGraphData],
@@ -109,7 +119,12 @@ abstract final class SolverGraphDataModel {
     final stencilPoints = _parsePointList(
       map['stencilPoints'] ?? map['stencil'],
     );
-    final derivativePoint = CoordinatePoint.tryParse(map['derivativePoint']);
+    final rawPoint = map['derivativePoint'];
+    // A derivative is a slope, not a function ordinate. Only plot a target when
+    // the backend supplies its actual f(x); retain slope data separately.
+    final derivativePoint = rawPoint is Map && rawPoint['y'] != null
+        ? CoordinatePoint.tryParse(rawPoint)
+        : null;
 
     double? derivativeValue;
     final rawDeriv =

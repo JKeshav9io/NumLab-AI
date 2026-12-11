@@ -1,267 +1,178 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:numlab_frontend/core/theme/app_colors.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
+import 'package:numlab_frontend/core/theme/theme.dart';
 import 'package:numlab_frontend/features/solvers/domain/models/models.dart';
 import 'package:numlab_frontend/features/solvers/presentation/bloc/bloc.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/dynamic_boolean_field.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/dynamic_matrix_field.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/dynamic_point_list_field.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/dynamic_select_field.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/dynamic_text_field.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/dynamic_vector_field.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/solver_field_section.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/solver_form_actions.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/solver_input_field.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_result_view.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
-/// Generic dynamic input form driven completely by [SolverMethodConfig.fields].
-///
-/// Features:
-/// - Renders appropriate input controls dynamically based on field types.
-/// - Dispatches input updates to [SolverFormBloc].
-/// - Displays field-level and cross-field validation errors.
-/// - Supports reset to schema defaults.
-/// - Provides calculation execution triggers and loading state.
-class DynamicSolverForm extends StatelessWidget {
+/// Presentation of the existing schema, values, errors and submission events.
+class DynamicSolverForm extends StatefulWidget {
   const DynamicSolverForm({
     required this.config,
     required this.state,
+    this.showInlineResult = true,
     super.key,
   });
-
   final SolverMethodConfig config;
   final SolverFormState state;
 
+  /// The workspace hosts results separately; standalone forms retain the legacy view.
+  final bool showInlineResult;
+
+  @override
+  State<DynamicSolverForm> createState() => _DynamicSolverFormState();
+}
+
+class _DynamicSolverFormState extends State<DynamicSolverForm> {
+  int _resetRevision = 0;
+
+  @override
+  void didUpdateWidget(DynamicSolverForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Reset also replaces raw edits that parse to the same numeric default.
+    if (oldWidget.state.touchedFields.isNotEmpty &&
+        widget.state.touchedFields.isEmpty &&
+        oldWidget.config.id == widget.config.id) {
+      _resetRevision++;
+    }
+  }
+
+  String? _errorFor(SolverInputFieldConfig field) {
+    final own = widget.state.getFieldError(field.name);
+    if (own != null) return own;
+    for (final rule in widget.config.crossFieldRules) {
+      if (rule.affectedFieldNames.contains(field.name)) {
+        final error = widget.state.fieldErrors[rule.id];
+        if (error != null) return error;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Identify cross-field errors (errors whose key does not belong to a single field)
-    final fieldNames = config.fields.map((f) => f.name).toSet();
-    final crossFieldErrors = state.fieldErrors.entries
-        .where((entry) => !fieldNames.contains(entry.key))
+    final config = widget.config;
+    final state = widget.state;
+    final definition = <SolverInputFieldConfig>[];
+    final parameters = <SolverInputFieldConfig>[];
+    final optional = <SolverInputFieldConfig>[];
+    final output = <SolverInputFieldConfig>[];
+    for (final field in config.fields) {
+      if (field.type == SolverInputFieldType.boolean) {
+        output.add(field);
+      } else if (field.name == 'xn' || field.name == 'steps') {
+        // Optional individually, required as an either/or specification by ODE.
+        parameters.add(field);
+      } else if (!field.validation.isRequired) {
+        optional.add(field);
+      } else if (field.type == SolverInputFieldType.equation ||
+          field.type == SolverInputFieldType.matrix ||
+          field.type == SolverInputFieldType.vector ||
+          field.type == SolverInputFieldType.pointList) {
+        definition.add(field);
+      } else {
+        parameters.add(field);
+      }
+    }
+    final groups = [definition, parameters, optional, output];
+    final textFields = groups
+        .expand((fields) => fields)
+        .where(
+          (field) =>
+              field.type != SolverInputFieldType.boolean &&
+              field.type != SolverInputFieldType.select,
+        )
+        .toList();
+    final crossErrors = state.fieldErrors.entries
+        .where((entry) => config.getField(entry.key) == null)
         .toList();
 
-    return Column(
-      key: const Key('dynamic_solver_form'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 1. Cross-field Validation Error Alert
-        if (crossFieldErrors.isNotEmpty)
-          Container(
-            key: const Key('cross_field_error_banner'),
-            margin: const EdgeInsets.only(bottom: AppSpacing.md),
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: AppColors.error.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-              border: Border.all(color: AppColors.error.withValues(alpha: 0.5)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      color: AppColors.error,
-                      size: 20,
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Text(
-                      'Validation Errors',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: AppColors.error,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                ...crossFieldErrors.map((e) {
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '• ${e.value}',
-                      key: Key('cross_field_error_${e.key}'),
-                      style: const TextStyle(
-                        color: AppColors.error,
-                        fontSize: 13,
-                      ),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-
-        // 2. Dynamic Input Fields
-        ...config.fields.map((field) {
-          final value = state.getValue(field.name) ?? field.defaultValue;
-          final errorText = state.getFieldError(field.name);
-
-          return _buildFieldWidget(
-            context: context,
+    Widget section(
+      String title,
+      List<SolverInputFieldConfig> fields, {
+      bool columns = false,
+      String? description,
+    }) => SolverFieldSection(
+      key: ValueKey(title),
+      title: title,
+      description: description,
+      columns: columns,
+      fields: [
+        for (final field in fields)
+          SolverInputField(
+            key: ValueKey((field.name, field.type, _resetRevision)),
             field: field,
-            value: value,
-            errorText: errorText,
-          );
-        }),
-
-        const SizedBox(height: AppSpacing.md),
-
-        // 3. Form Action Buttons (Reset & Run Solver)
-        Row(
-          children: [
-            OutlinedButton.icon(
-              key: const Key('solver_reset_button'),
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('Reset'),
-              onPressed: state.isSubmitting
-                  ? null
-                  : () {
-                      context.read<SolverFormBloc>().add(
-                        const SolverFormResetRequested(),
-                      );
-                    },
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('solver_submit_button'),
-                icon: state.isSubmitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.play_arrow),
-                label: Text(
-                  state.isSubmitting ? 'Calculating...' : 'Run Solver',
-                ),
-                onPressed: state.isSubmitting
-                    ? null
-                    : () {
-                        FocusScope.of(context).unfocus();
-                        context.read<SolverFormBloc>().add(
-                          const SolverFormSubmitted(),
-                        );
-                      },
-              ),
-            ),
-          ],
-        ),
-
-        // 4. Execution Error Banner
-        if (state.isFailure &&
-            state.errorMessage != null &&
-            crossFieldErrors.isEmpty &&
-            state.fieldErrors.isEmpty)
-          Container(
-            key: const Key('solver_execution_error_banner'),
-            margin: const EdgeInsets.only(top: AppSpacing.md),
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: AppColors.error.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-            ),
-            child: Text(
-              state.errorMessage!,
-              key: const Key('solver_execution_error'),
-              style: const TextStyle(color: AppColors.error),
-            ),
-          ),
-
-        // 5. Calculation Result
-        if (state.hasResult)
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.lg),
-            child: SolverResultView(result: state.result!),
+            enabled: !state.isSubmitting,
+            value: state.getValue(field.name),
+            errorText: _errorFor(field),
+            lastInput:
+                textFields.isNotEmpty && textFields.last.name == field.name,
           ),
       ],
     );
-  }
 
-  Widget _buildFieldWidget({
-    required BuildContext context,
-    required SolverInputFieldConfig field,
-    required dynamic value,
-    required String? errorText,
-  }) {
-    final bloc = context.read<SolverFormBloc>();
-
-    switch (field.type) {
-      case SolverInputFieldType.equation:
-      case SolverInputFieldType.number:
-      case SolverInputFieldType.integer:
-        return DynamicTextField(
-          config: field,
-          value: value,
-          errorText: errorText,
-          onChanged: (newValue) {
-            bloc.add(
-              SolverFormFieldChanged(fieldName: field.name, value: newValue),
-            );
-          },
-        );
-
-      case SolverInputFieldType.boolean:
-        return DynamicBooleanField(
-          config: field,
-          value: value == true,
-          onChanged: (newValue) {
-            bloc.add(
-              SolverFormFieldChanged(fieldName: field.name, value: newValue),
-            );
-          },
-        );
-
-      case SolverInputFieldType.select:
-        return DynamicSelectField(
-          config: field,
-          value: value?.toString(),
-          errorText: errorText,
-          onChanged: (newValue) {
-            bloc.add(
-              SolverFormFieldChanged(fieldName: field.name, value: newValue),
-            );
-          },
-        );
-
-      case SolverInputFieldType.vector:
-        return DynamicVectorField(
-          config: field,
-          value: value,
-          errorText: errorText,
-          onChanged: (newValue) {
-            bloc.add(
-              SolverFormFieldChanged(fieldName: field.name, value: newValue),
-            );
-          },
-        );
-
-      case SolverInputFieldType.matrix:
-        return DynamicMatrixField(
-          config: field,
-          value: value,
-          errorText: errorText,
-          onChanged: (newValue) {
-            bloc.add(
-              SolverFormFieldChanged(fieldName: field.name, value: newValue),
-            );
-          },
-        );
-
-      case SolverInputFieldType.pointList:
-        return DynamicPointListField(
-          config: field,
-          value: value,
-          errorText: errorText,
-          onChanged: (newValue) {
-            bloc.add(
-              SolverFormFieldChanged(fieldName: field.name, value: newValue),
-            );
-          },
-        );
-    }
+    return FocusTraversalGroup(
+      child: Column(
+        key: const Key('dynamic_solver_form'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (crossErrors.isNotEmpty)
+            Column(
+              key: const Key('cross_field_error_banner'),
+              children: [
+                for (final error in crossErrors)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                    child: AppNotice(
+                      key: Key('cross_field_error_${error.key}'),
+                      status: AppStatus.error,
+                      title: 'Validation Errors',
+                      message: '\u2022 ${error.value}',
+                    ),
+                  ),
+              ],
+            ),
+          if (definition.isNotEmpty)
+            section(
+              'Problem inputs',
+              definition,
+              description: 'Fields marked * are required.',
+            ),
+          if (parameters.isNotEmpty)
+            section('Parameters', parameters, columns: true),
+          if (optional.isNotEmpty)
+            section(
+              'Additional options',
+              optional,
+              columns: true,
+              description:
+                  'Optional. Leave blank to omit a parameter; Reset restores configured defaults.',
+            ),
+          if (output.isNotEmpty) section('Output options', output),
+          SolverFormActions(submitting: state.isSubmitting),
+          if (state.isFailure &&
+              state.errorMessage != null &&
+              crossErrors.isEmpty &&
+              state.fieldErrors.isEmpty)
+            Padding(
+              key: const Key('solver_execution_error_banner'),
+              padding: const EdgeInsets.only(top: AppSpacing.md),
+              child: AppNotice(
+                key: const Key('solver_execution_error'),
+                status: AppStatus.error,
+                message: state.errorMessage!,
+              ),
+            ),
+          if (widget.showInlineResult && state.hasResult)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.lg),
+              child: SolverResultView(result: state.result!),
+            ),
+        ],
+      ),
+    );
   }
 }
