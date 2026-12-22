@@ -7,12 +7,12 @@ const { AppError, errorCodes } = require('../../common/errors');
 /**
  * Persists an AI pedagogical explanation linked to a SolverRun.
  * @param {Object} data
- * @param {string} data.solverRunId
+ * @param {string|null} [data.solverRunId]
  * @param {string} [data.focusMode='steps']
- * @param {string} data.promptHash - Unique hash of the solver payload & focus mode
+ * @param {string} data.promptHash - Cache key for the scoped payload and focus mode
  * @param {string} data.responseText - Generated markdown explanation text
  * @param {Date|null} [data.expiresAt] - Optional TTL expiration date
- * @returns {Promise<Object>} Created AiExplanation record
+ * @returns {Promise<{ id: string }>}
  */
 async function create(data) {
   try {
@@ -25,6 +25,7 @@ async function create(data) {
         responseText: data.responseText,
         expiresAt: data.expiresAt || null,
       },
+      select: { id: true },
     });
 
     return explanation;
@@ -42,7 +43,7 @@ async function create(data) {
  * Looks up a cached AI explanation by its promptHash.
  * Only returns non-expired cache entries.
  * @param {string} promptHash
- * @returns {Promise<Object|null>}
+ * @returns {Promise<{ responseText: string }|null>}
  */
 async function findByPromptHash(promptHash) {
   try {
@@ -56,7 +57,8 @@ async function findByPromptHash(promptHash) {
           { expiresAt: { gt: now } },
         ],
       },
-      orderBy: { createdAt: 'desc' },
+      select: { responseText: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   } catch (error) {
     logger.error({ err: error, promptHash }, 'Failed to query cached AI explanation in database');
@@ -68,36 +70,23 @@ async function findByPromptHash(promptHash) {
   }
 }
 
-/**
- * Deletes all expired AI explanations up to the specified cutoff date.
- * Excludes records where expiresAt is null (persistent explanations).
- * @param {Date} [now=new Date()]
- * @returns {Promise<number>} Count of deleted records
- */
-async function deleteExpired(now = new Date()) {
-  try {
-    const result = await prisma.aiExplanation.deleteMany({
-      where: {
-        expiresAt: {
-          not: null,
-          lte: now,
-        },
-      },
-    });
-
-    return result.count;
-  } catch (error) {
-    logger.error({ err: error }, 'Failed to delete expired AI explanations in database');
-    throw new AppError(
-      'Failed to clean up expired AI explanations',
-      500,
-      errorCodes.DATABASE_ERROR
-    );
-  }
+async function deleteExpiredCacheBatch(now = new Date()) {
+  return prisma.$executeRaw`
+    WITH expired AS MATERIALIZED (
+      SELECT id FROM ai_explanations
+      WHERE solver_run_id IS NULL AND expires_at <= ${now}
+      ORDER BY expires_at, id
+      LIMIT 500
+      FOR UPDATE SKIP LOCKED
+    )
+    DELETE FROM ai_explanations
+    USING expired
+    WHERE ai_explanations.id = expired.id
+  `;
 }
 
 module.exports = {
   create,
   findByPromptHash,
-  deleteExpired,
+  deleteExpiredCacheBatch,
 };

@@ -1,5 +1,7 @@
 'use strict';
 
+const { describeTrace, shouldRecord, validateRootWork } = require('../solverWork');
+
 const { compileExpression, evaluateAt, numericalDerivative } = require('../../../common/utils/mathParser');
 const {
   buildExplanation,
@@ -20,6 +22,7 @@ function solveNewtonRaphson(params) {
     includeGraphData,
   } = params;
 
+  validateRootWork(maxIterations);
   const input = {
     equation,
     derivativeEquation: derivativeEquation || null,
@@ -33,13 +36,16 @@ function solveNewtonRaphson(params) {
   const warnings = [];
 
   let x = initialGuess;
-  const residualScale = Math.max(1, Math.abs(evaluateAt(f, { x })));
+  let fX = evaluateAt(f, { x });
+  const residualScale = Math.abs(fX);
 
+  let iterationsUsed = 0;
+  let lastRow;
+  let stopReason;
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
-    const fX = evaluateAt(f, { x });
     if (fX === 0) {
       return buildMethodResult({ status: 'converged', input, iterations,
-        finalAnswer: { root: round(x), functionValue: 0, iterationsUsed: iterations.length, converged: true, reason: 'Exact root found' },
+        finalAnswer: { root: round(x), functionValue: 0, iterationsUsed, converged: true, reason: 'Exact root found' },
         includeExplanation, includeGraphData, f, graphMin: Math.min(initialGuess, x) - 2, graphMax: Math.max(initialGuess, x) + 2, warnings, start });
     }
     if (!derivative && iteration === 1) {
@@ -49,7 +55,8 @@ function solveNewtonRaphson(params) {
       ? evaluateAt(derivative, { x })
       : numericalDerivative(f, x);
 
-    if (fX !== 0 && derivativeValue === 0) {
+    if (!Number.isFinite(derivativeValue) || derivativeValue === 0) {
+      if (lastRow && iterations.at(-1) !== lastRow) iterations.push(lastRow);
       warnings.push('Derivative is near zero; Newton-Raphson cannot continue safely');
       return buildMethodResult({
         status: 'failed',
@@ -72,24 +79,29 @@ function solveNewtonRaphson(params) {
       });
     }
 
-    const xNext = fX === 0 ? x : x - fX / derivativeValue;
+    const xNext = x - fX / derivativeValue;
     if (!Number.isFinite(xNext)) {
+      if (lastRow && iterations.at(-1) !== lastRow) iterations.push(lastRow);
       warnings.push('Newton-Raphson produced a non-finite iterate');
       return buildMethodResult({ status: 'diverged', input, iterations,
-        finalAnswer: { root: round(x), functionValue: round(fX), iterationsUsed: iterations.length, converged: false, reason: 'Non-finite iterate' },
+        finalAnswer: { root: round(x), functionValue: round(fX), iterationsUsed, converged: false, reason: 'Non-finite iterate' },
         includeExplanation, includeGraphData: false, f, warnings, start });
     }
+    const stalled = xNext === x;
     const error = Math.abs(xNext - x);
     const nextFunctionValue = evaluateAt(f, { x: xNext });
-    const toleranceReached = error <= tolerance && Math.abs(nextFunctionValue) <= tolerance * residualScale;
+    iterationsUsed = iteration;
+    const toleranceReached = error <= tolerance && Math.abs(nextFunctionValue) / residualScale <= tolerance;
     const exactRoot = nextFunctionValue === 0;
     const decision = exactRoot
       ? 'Exact root found, stop'
       : toleranceReached
         ? `Error ${round(error)} <= tolerance ${tolerance}, stop`
-        : 'Step or residual tolerance not reached, continue';
+        : stalled
+          ? 'The next iterate rounds to the current value, stop'
+          : 'Step or residual tolerance not reached, continue';
 
-    iterations.push({
+    lastRow = {
       iteration,
       x: round(x),
       fX: round(fX),
@@ -102,7 +114,8 @@ function solveNewtonRaphson(params) {
       error: round(error),
       tolerance,
       decision,
-    });
+    };
+    if (exactRoot || toleranceReached || stalled || shouldRecord(iteration, maxIterations)) iterations.push(lastRow);
 
     if (exactRoot || toleranceReached) {
       const finalFunctionValue = nextFunctionValue;
@@ -128,20 +141,26 @@ function solveNewtonRaphson(params) {
       });
     }
 
+    if (stalled) {
+      stopReason = 'The next iterate rounds to the current value';
+      break;
+    }
+
     x = xNext;
+    fX = nextFunctionValue;
   }
 
-  warnings.push(`Reached max iterations (${maxIterations}) before meeting tolerance`);
+  warnings.push(stopReason ?? `Reached max iterations (${maxIterations}) before meeting tolerance`);
   return buildMethodResult({
-    status: 'max_iterations_reached',
+    status: stopReason ? 'failed' : 'max_iterations_reached',
     input,
     iterations,
     finalAnswer: {
       root: round(x),
-      functionValue: round(evaluateAt(f, { x })),
-      iterationsUsed: maxIterations,
+      functionValue: round(fX),
+      iterationsUsed,
       converged: false,
-      reason: 'Maximum iterations reached',
+      reason: stopReason ?? 'Maximum iterations reached',
     },
     includeExplanation,
     includeGraphData,
@@ -166,6 +185,7 @@ function buildMethodResult({
   warnings,
   start,
 }) {
+  describeTrace(warnings, iterations.length, finalAnswer.iterationsUsed);
   return buildResult({
     method: 'Newton-Raphson Method',
     status,

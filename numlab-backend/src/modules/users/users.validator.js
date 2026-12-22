@@ -8,6 +8,17 @@ const historyQuerySchema = Joi.object({
   offset: Joi.number().integer().min(0).default(0),
 });
 
+const explanationPageSchema = Joi.object({
+  explanationLimit: Joi.number().integer().min(1).max(100),
+  explanationOffset: Joi.number().integer().min(0),
+});
+
+function validateExplanationPage(query) {
+  const { explanationLimit, explanationOffset } = validate(explanationPageSchema, query);
+  if (explanationLimit === undefined && explanationOffset === undefined) return undefined;
+  return { limit: explanationLimit ?? 20, offset: explanationOffset ?? 0 };
+}
+
 const runIdParamSchema = Joi.object({
   runId: Joi.string().guid({ version: ['uuidv4', 'uuidv5', 'uuidv1', 'uuidv3'] }).required(),
 });
@@ -38,6 +49,7 @@ function validateRunIdParam(params) {
 
 module.exports = {
   validateHistoryQuery,
+  validateExplanationPage,
   validateRunIdParam,
   validateNameUpdate,
 };

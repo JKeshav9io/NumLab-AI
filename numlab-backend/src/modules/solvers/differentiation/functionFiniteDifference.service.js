@@ -1,5 +1,7 @@
 'use strict';
 
+const { requireProgress } = require('../solverWork');
+
 const {
   buildExplanation,
   buildFinalAnswer,
@@ -20,6 +22,10 @@ function solveFunctionFiniteDifference(params) {
     includeExplanation,
     includeGraphData,
   } = params;
+  const message = 'h is too small or too large to resolve the finite-difference stencil';
+  if (variant !== 'backward') requireProgress(targetX, targetX + h, message);
+  if (variant !== 'forward') requireProgress(-targetX, h - targetX, message);
+  if (variant === 'central') round(2 * h);
   const { compiled, evaluate } = compileFunction(params.equation);
   const values = evaluateStencil(evaluate, targetX, h, variant);
   const derivative = values.derivative;

@@ -4,12 +4,18 @@ jest.mock('../db/repositories/aiExplanationRepository', () => ({
   findByPromptHash: jest.fn().mockResolvedValue(null),
   create: jest.fn().mockResolvedValue({}),
 }));
+jest.mock('../db/repositories/refreshTokenRepository', () => ({
+  hasActiveSession: jest.fn().mockResolvedValue(true),
+}));
 
+const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { streamAiExplanation } = require('../modules/explanations/streamAiExplanation');
+const { requestAiExplanation } = require('../modules/explanations/openAiCompatibleClient');
+const { explainSolverResult } = require('../modules/explanations/explanation.service');
 const { aiCircuitBreaker } = require('../modules/explanations/circuitBreaker');
 const repository = require('../db/repositories/aiExplanationRepository');
-const { resetAiCallQuota } = require('../common/middleware/rateLimiter');
+const { resetRateLimits } = require('../common/middleware/rateLimiter');
 const createApp = require('../app');
 const nativeFetch = global.fetch;
 const encoder = new TextEncoder();
@@ -23,7 +29,7 @@ function provider(chunks) {
 beforeEach(() => {
   jest.clearAllMocks();
   aiCircuitBreaker.reset();
-  resetAiCallQuota();
+  resetRateLimits();
   repository.findByPromptHash.mockResolvedValue(null);
   global.fetch = jest.fn();
 });
@@ -43,10 +49,112 @@ test.each([
   [delta('Partial')],
   [delta('Partial'), 'data: {bad json}\n\n'],
   [delta('Partial'), 'data: {"choices":[{"finish_reason":"length"}]}\n\n'],
+  [delta('Partial'), 'data: [DONE]\n\n'],
 ])('interrupted or truncated responses fail and are never silently completed', async (...chunks) => {
   global.fetch.mockResolvedValue(provider(chunks));
   await expect(streamAiExplanation([], { onDelta: () => {} })).rejects.toMatchObject({ code: 'AI_SERVICE_ERROR' });
   expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+test('provider bytes and finish reasons limit responses independently of provider token claims', async () => {
+  global.fetch.mockResolvedValueOnce(new Response(' '.repeat(64 * 1024 + 1)))
+    .mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: 'length', message: { content: 'Partial' } }] }))
+    .mockResolvedValueOnce(provider([delta('a'.repeat(17 * 1024)), stop]));
+  await expect(requestAiExplanation([])).rejects.toMatchObject({ code: 'AI_SERVICE_ERROR' });
+  await expect(requestAiExplanation([])).rejects.toMatchObject({ code: 'AI_SERVICE_ERROR' });
+  await expect(streamAiExplanation([])).rejects.toMatchObject({ code: 'AI_SERVICE_ERROR' });
+  expect(global.fetch).toHaveBeenCalledTimes(3);
+});
+
+test('provider Retry-After responses never cause immediate retries', async () => {
+  global.fetch.mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '5' } }));
+  await expect(requestAiExplanation([])).rejects.toMatchObject({ code: 'AI_SERVICE_ERROR' });
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+test('a stalled event stream times out, cancels the reader and discards partial text', async () => {
+  const env = require('../config/env');
+  const timeout = env.AI_TIMEOUT_MS;
+  env.AI_TIMEOUT_MS = 20;
+  const cancel = jest.fn();
+  global.fetch.mockResolvedValueOnce({
+    ok: true,
+    body: new ReadableStream({
+      start(controller) { controller.enqueue(encoder.encode(delta('partial'))); },
+      cancel,
+    }),
+  });
+  try {
+    await expect(streamAiExplanation([])).rejects.toMatchObject({ details: { timeoutMs: 20 } });
+    expect(cancel).toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    env.AI_TIMEOUT_MS = timeout;
+  }
+});
+
+const sharedParams = {
+  solverResult: { method: 'Bisection Method', status: 'converged', finalAnswer: { root: 1 } },
+  clientIp: '192.0.2.10',
+};
+
+test('identical same-scope callers share one request and the leader can disconnect without sacrificing a waiter', async () => {
+  let providerController;
+  let upstream;
+  const received = Promise.withResolvers();
+  global.fetch.mockImplementation(async (_url, options) => {
+    upstream = options.signal;
+    return { ok: true, body: new ReadableStream({
+      start(controller) {
+        providerController = controller;
+        controller.enqueue(encoder.encode(delta('First')));
+      },
+    }) };
+  });
+  const leader = new AbortController();
+  const first = explainSolverResult(sharedParams, { signal: leader.signal, onDelta: received.resolve });
+  await received.promise;
+  const follower = explainSolverResult(sharedParams);
+  try {
+    leader.abort();
+    await expect(first).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
+    expect(upstream.aborted).toBe(false);
+  } finally {
+    providerController.enqueue(encoder.encode(delta(' and final') + stop));
+    providerController.close();
+  }
+  await expect(follower).resolves.toMatchObject({ explanation: 'First and final' });
+  expect(repository.findByPromptHash).toHaveBeenCalledTimes(1);
+  expect(repository.create).toHaveBeenCalledTimes(1);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+test('cancelling the only JSON caller aborts the provider and leaves no cached answer', async () => {
+  const caller = new AbortController();
+  const started = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
+  const cancel = jest.fn(cancelled.resolve);
+  global.fetch.mockImplementation(async (_url, options) => {
+    started.resolve(options.signal);
+    return new Response(new ReadableStream({ cancel }));
+  });
+  const pending = explainSolverResult(sharedParams, { signal: caller.signal });
+  const upstream = await started.promise;
+  caller.abort();
+  await expect(pending).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
+  await cancelled.promise;
+  expect(upstream.aborted).toBe(true);
+  expect(cancel).toHaveBeenCalled();
+  expect(repository.create).not.toHaveBeenCalled();
+  expect(aiCircuitBreaker.consecutiveFailures).toBe(0);
+});
+
+test('identical solver data from different actors gets distinct cache keys', async () => {
+  repository.findByPromptHash.mockResolvedValue({ responseText: 'cached' });
+  await Promise.all(['user-one', 'user-two'].map((userId) => explainSolverResult({ ...sharedParams, userId })));
+  const hashes = repository.findByPromptHash.mock.calls.map(([hash]) => hash);
+  expect(new Set(hashes).size).toBe(2);
+  expect(global.fetch).not.toHaveBeenCalled();
 });
 
 test('HTTP stream sends a delta before the provider finishes and then a completion event', async () => {
@@ -61,7 +169,7 @@ test('HTTP stream sends a delta before the provider finishes and then a completi
     const response = await nativeFetch(`http://127.0.0.1:${server.address().port}/api/v1/explain/stream`, {
       method: 'POST', headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${require('../modules/auth/token').generateAccessToken('stream-user')}`,
+        Authorization: `Bearer ${require('../modules/auth/token').generateAccessToken(randomUUID(), randomUUID())}`,
       },
       body: JSON.stringify({ solverResult: { method: 'Bisection Method', status: 'converged', finalAnswer: { root: 1 } } }),
     });

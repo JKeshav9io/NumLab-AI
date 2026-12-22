@@ -1,10 +1,9 @@
 'use strict';
 
 const { AppError, errorCodes } = require('../../../common/errors');
-const { compileExpression, evaluateAt } = require('../../../common/utils/mathParser');
+const { compileExpression, evaluateAt, sampleFunctionGraph } = require('../../../common/utils/mathParser');
 const round = require('../../../common/utils/round');
 
-const DEFAULT_GRAPH_POINT_COUNT = 80;
 const POINT_MATCH_TOLERANCE = 1e-10;
 
 function roundPoint(point) {
@@ -116,25 +115,11 @@ function buildTabularGraphData(points, targetX, derivative, stencilPoints) {
   };
 }
 
-function buildFunctionGraphData(compiled, targetX, h, pointCount = DEFAULT_GRAPH_POINT_COUNT) {
-  const span = Math.max(Math.abs(h) * 5, 1);
-  const minX = targetX - span;
-  const maxX = targetX + span;
-  const step = (maxX - minX) / pointCount;
-  const points = [];
-
-  for (let index = 0; index <= pointCount; index++) {
-    const x = index === pointCount ? maxX : minX + step * index;
-
-    try {
-      points.push({ x: round(x), y: round(evaluateAt(compiled, { x })) });
-    } catch (error) {
-      if (error.code !== 'EVAL_FAILED') throw error;
-      points.push({ x: round(x), y: null });
-    }
-  }
-
-  return points;
+function buildFunctionGraphData(compiled, targetX, h) {
+  const span = Math.max(h * 5, 1);
+  const minX = Math.max(-Number.MAX_VALUE, targetX - span);
+  const maxX = Math.min(Number.MAX_VALUE, targetX + span);
+  return sampleFunctionGraph(compiled, minX, maxX);
 }
 
 function compileFunction(equation) {
@@ -149,7 +134,6 @@ function compileFunction(equation) {
 }
 
 module.exports = {
-  DEFAULT_GRAPH_POINT_COUNT,
   POINT_MATCH_TOLERANCE,
   buildExplanation,
   buildFinalAnswer,

@@ -4,7 +4,7 @@ const { prisma } = require('../db');
 const userRepository = require('../db/repositories/userRepository');
 const solverRunRepository = require('../db/repositories/solverRunRepository');
 const aiExplanationRepository = require('../db/repositories/aiExplanationRepository');
-const tokenService = require('../modules/auth/token');
+const { createTestSession } = require('./helpers/authSession');
 
 describe('Reports API (PDF Lab Report Generation)', () => {
   let userA;
@@ -26,8 +26,8 @@ describe('Reports API (PDF Lab Report Generation)', () => {
       passwordHash: 'dummy-hash-b',
     });
 
-    userAToken = tokenService.generateAccessToken(userA.id);
-    userBToken = tokenService.generateAccessToken(userB.id);
+    ({ accessToken: userAToken } = await createTestSession(userA.id));
+    ({ accessToken: userBToken } = await createTestSession(userB.id));
 
     // 2. Create solver runs
     runUserAWithAi = await solverRunRepository.create({
@@ -123,6 +123,74 @@ describe('Reports API (PDF Lab Report Generation)', () => {
       where: { id: { in: [userA.id, userB.id] } },
     });
     await prisma.$disconnect();
+  });
+
+  test('legacy oversized report data is rejected for the owner and remains hidden from other users', async () => {
+    const run = await prisma.solverRun.create({
+      data: {
+        userId: userA.id, method: 'root/bisection',
+        inputPayload: { equation: 'x' },
+        outputPayload: { finalAnswer: { root: 0 }, legacyText: 'x'.repeat(4 * 1024 * 1024) },
+      },
+      select: { id: true },
+    });
+    const { server, baseUrl } = await startApp();
+    try {
+      const request = (token) => fetch(`${baseUrl}/api/v1/reports/${run.id}`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` },
+      });
+      const denied = await request(userBToken);
+      expect(denied.status).toBe(404);
+      expect((await denied.json()).error.code).toBe('NOT_FOUND');
+      const owned = await request(userAToken);
+      expect(owned.status).toBe(422);
+      expect((await owned.json()).error.code).toBe('REPORT_GENERATION_ERROR');
+    } finally {
+      await closeServer(server);
+      await prisma.solverRun.delete({ where: { id: run.id } });
+    }
+  });
+
+  test('cache cleanup removes expired stateless rows while retaining attached report explanations', async () => {
+    const fixtures = [];
+    const cutoff = new Date('2000-01-02T00:00:00.000Z');
+    try {
+      for (const { solverRunId, expiresAt } of [
+        { solverRunId: null, expiresAt: new Date('2000-01-01T00:00:00.000Z') },
+        { solverRunId: runUserAWithAi.id, expiresAt: new Date('2000-01-01T00:00:00.000Z') },
+        { solverRunId: null, expiresAt: new Date('2000-01-03T00:00:00.000Z') },
+      ]) {
+        fixtures.push(await aiExplanationRepository.create({
+          solverRunId, expiresAt, userId: userA.id, responseText: 'TTL fixture', promptHash: 'ttl-verification',
+        }));
+      }
+      await aiExplanationRepository.deleteExpiredCacheBatch(cutoff);
+      const ids = fixtures.map(({ id }) => id);
+      const remaining = await prisma.aiExplanation.findMany({ where: { id: { in: ids } }, select: { id: true } });
+      expect(new Set(remaining.map(({ id }) => id))).toEqual(new Set(ids.slice(1)));
+    } finally {
+      await prisma.aiExplanation.deleteMany({ where: { id: { in: fixtures.map(({ id }) => id) } } });
+    }
+  });
+
+  test('report lookup only surfaces the newest eligible explanation', async () => {
+    const fixtures = [];
+    try {
+      for (const { userId, createdAt, expiresAt, responseText } of [
+        { userId: userA.id, createdAt: new Date('2099-01-01'), expiresAt: null, responseText: 'Owner explanation' },
+        { userId: userB.id, createdAt: new Date('2099-01-03'), expiresAt: null, responseText: 'Other account' },
+        { userId: userA.id, createdAt: new Date('2099-01-04'), expiresAt: new Date(0), responseText: 'Expired' },
+      ]) {
+        fixtures.push(await prisma.aiExplanation.create({
+          data: { solverRunId: runUserAWithAi.id, userId, createdAt, expiresAt, responseText, promptHash: 'report-scope' },
+        }));
+      }
+      const run = await solverRunRepository.findOwnedReportRun(runUserAWithAi.id, userA.id);
+      expect(run.latestExplanation).toMatchObject({ responseText: 'Owner explanation' });
+      expect(run.aiExplanations).toBeUndefined();
+    } finally {
+      await prisma.aiExplanation.deleteMany({ where: { id: { in: fixtures.map(({ id }) => id) } } });
+    }
   });
 
   test('POST /api/v1/reports/:runId generates a valid PDF report for authenticated owner', async () => {

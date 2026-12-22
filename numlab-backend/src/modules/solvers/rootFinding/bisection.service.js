@@ -1,5 +1,7 @@
 'use strict';
 
+const { describeTrace, shouldRecord, validateRootWork } = require('../solverWork');
+
 const { compileExpression, evaluateAt } = require('../../../common/utils/mathParser');
 const { AppError, errorCodes } = require('../../../common/errors');
 const {
@@ -21,6 +23,7 @@ function solveBisection(params) {
     includeGraphData,
   } = params;
 
+  validateRootWork(maxIterations);
   const input = {
     equation,
     lowerBound,
@@ -87,42 +90,51 @@ function solveBisection(params) {
     );
   }
 
+  const residualScale = Math.max(Math.abs(initialFA), Math.abs(initialFB));
   let a = lowerBound;
   let b = upperBound;
   let fA = initialFA;
   let fB = initialFB;
   let lastC = null;
   let lastFC = null;
+  let iterationsUsed = 0;
+  let stopReason;
   const iterations = [];
   const warnings = [];
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     const c = a / 2 + b / 2;
     const fC = evaluateAt(compiled, { x: c });
-    const error = Math.abs(b - a) / 2;
+    const error = Math.max(b - c, c - a);
+    const stalled = c === a || c === b;
+    iterationsUsed = iteration;
     const exactRoot = fC === 0;
-    const toleranceReached = error <= tolerance;
+    const toleranceReached = error <= tolerance && Math.abs(fC) / residualScale <= tolerance;
     const nextInterval = Math.sign(fA) !== Math.sign(fC) ? '[a, c]' : '[c, b]';
     const decision = exactRoot
       ? 'Exact root found at midpoint, stop'
       : toleranceReached
         ? `Error ${round(error)} <= tolerance ${tolerance}, stop`
-        : `Root lies in ${nextInterval}, continue`;
+        : stalled
+          ? 'Bounds cannot be narrowed at machine precision, stop'
+          : `Root lies in ${nextInterval}, continue`;
 
-    iterations.push({
-      iteration,
-      a: round(a),
-      b: round(b),
-      c: round(c),
-      fA: round(fA),
-      fB: round(fB),
-      fC: round(fC),
-      formulaTemplate: 'c = (a + b) / 2',
-      substitution: `c = (${round(a)} + ${round(b)}) / 2 = ${round(c)}`,
-      error: round(error),
-      tolerance,
-      decision,
-    });
+    if (exactRoot || toleranceReached || stalled || shouldRecord(iteration, maxIterations)) {
+      iterations.push({
+        iteration,
+        a: round(a),
+        b: round(b),
+        c: round(c),
+        fA: round(fA),
+        fB: round(fB),
+        fC: round(fC),
+        formulaTemplate: 'c = (a + b) / 2',
+        substitution: `c = (${round(a)} + ${round(b)}) / 2 = ${round(c)}`,
+        error: round(error),
+        tolerance,
+        decision,
+      });
+    }
 
     lastC = c;
     lastFC = fC;
@@ -148,6 +160,11 @@ function solveBisection(params) {
       });
     }
 
+    if (stalled) {
+      stopReason = 'Bounds cannot be narrowed at machine precision';
+      break;
+    }
+
     if (Math.sign(fA) !== Math.sign(fC)) {
       b = c;
       fB = fC;
@@ -157,18 +174,18 @@ function solveBisection(params) {
     }
   }
 
-  warnings.push(`Reached max iterations (${maxIterations}) before meeting tolerance`);
+  warnings.push(stopReason ?? `Reached max iterations (${maxIterations}) before meeting tolerance`);
 
   return buildMethodResult({
-    status: 'max_iterations_reached',
+    status: stopReason ? 'failed' : 'max_iterations_reached',
     input,
     iterations,
     finalAnswer: {
       root: round(lastC),
       functionValue: round(lastFC),
-      iterationsUsed: maxIterations,
+      iterationsUsed,
       converged: false,
-      reason: 'Maximum iterations reached',
+      reason: stopReason ?? 'Maximum iterations reached',
     },
     includeExplanation,
     includeGraphData,
@@ -189,6 +206,7 @@ function buildMethodResult({
   warnings,
   start,
 }) {
+  describeTrace(warnings, iterations.length, finalAnswer.iterationsUsed);
   return buildResult({
     method: 'Bisection Method',
     status,

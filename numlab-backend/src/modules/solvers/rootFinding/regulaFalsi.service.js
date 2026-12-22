@@ -1,5 +1,7 @@
 'use strict';
 
+const { describeTrace, shouldRecord, validateRootWork } = require('../solverWork');
+
 const { compileExpression, evaluateAt } = require('../../../common/utils/mathParser');
 const { AppError, errorCodes } = require('../../../common/errors');
 const {
@@ -21,6 +23,7 @@ function solveRegulaFalsi(params) {
     includeGraphData,
   } = params;
 
+  validateRootWork(maxIterations);
   const input = {
     equation,
     lowerBound,
@@ -31,7 +34,7 @@ function solveRegulaFalsi(params) {
   const f = compileExpression(equation);
   const initialFA = evaluateAt(f, { x: lowerBound });
   const initialFB = evaluateAt(f, { x: upperBound });
-  const residualScale = Math.max(1, Math.abs(initialFA), Math.abs(initialFB));
+  const residualScale = Math.max(Math.abs(initialFA), Math.abs(initialFB));
 
   if (initialFA === 0 || initialFB === 0) {
     const root = initialFA === 0 ? lowerBound : upperBound;
@@ -76,6 +79,8 @@ function solveRegulaFalsi(params) {
   let previousC = null;
   let lastC = null;
   let lastFC = null;
+  let iterationsUsed = 0;
+  let stopReason;
   const iterations = [];
   const warnings = [];
 
@@ -85,30 +90,36 @@ function solveRegulaFalsi(params) {
     const scaledB = fB / scale;
     const c = a * (scaledB / (scaledB - scaledA)) - b * (scaledA / (scaledB - scaledA));
     const fC = evaluateAt(f, { x: c });
-    const error = previousC === null ? Math.abs(b - a) : Math.abs(c - previousC);
+    const error = previousC === null ? Math.max(b - c, c - a) : Math.abs(c - previousC);
+    const stalled = c === a || c === b;
+    iterationsUsed = iteration;
     const exactRoot = fC === 0;
-    const toleranceReached = Math.abs(fC) <= tolerance * residualScale && (previousC === null || error <= tolerance);
+    const toleranceReached = Math.abs(fC) / residualScale <= tolerance && error <= tolerance;
     const nextInterval = Math.sign(fA) !== Math.sign(fC) ? '[a, c]' : '[c, b]';
     const decision = exactRoot
       ? 'Exact root found, stop'
       : toleranceReached
         ? `Tolerance reached with |f(c)| ${round(Math.abs(fC))} and error ${round(error)}, stop`
-        : `Root lies in ${nextInterval}, continue`;
+        : stalled
+          ? 'Bounds cannot be narrowed at machine precision, stop'
+          : `Root lies in ${nextInterval}, continue`;
 
-    iterations.push({
-      iteration,
-      a: round(a),
-      b: round(b),
-      c: round(c),
-      fA: round(fA),
-      fB: round(fB),
-      fC: round(fC),
-      formulaTemplate: 'c = (a*f(b) - b*f(a)) / (f(b) - f(a))',
-      substitution: `c = (${round(a)}*${round(fB)} - ${round(b)}*${round(fA)}) / (${round(fB)} - ${round(fA)}) = ${round(c)}`,
-      error: round(error),
-      tolerance,
-      decision,
-    });
+    if (exactRoot || toleranceReached || stalled || shouldRecord(iteration, maxIterations)) {
+      iterations.push({
+        iteration,
+        a: round(a),
+        b: round(b),
+        c: round(c),
+        fA: round(fA),
+        fB: round(fB),
+        fC: round(fC),
+        formulaTemplate: 'c = (a*f(b) - b*f(a)) / (f(b) - f(a))',
+        substitution: `c = (${round(a)}*${round(fB)} - ${round(b)}*${round(fA)}) / (${round(fB)} - ${round(fA)}) = ${round(c)}`,
+        error: round(error),
+        tolerance,
+        decision,
+      });
+    }
 
     lastC = c;
     lastFC = fC;
@@ -134,6 +145,11 @@ function solveRegulaFalsi(params) {
       });
     }
 
+    if (stalled) {
+      stopReason = 'Bounds cannot be narrowed at machine precision';
+      break;
+    }
+
     if (Math.sign(fA) !== Math.sign(fC)) {
       b = c;
       fB = fC;
@@ -144,17 +160,17 @@ function solveRegulaFalsi(params) {
     previousC = c;
   }
 
-  warnings.push(`Reached max iterations (${maxIterations}) before meeting tolerance`);
+  warnings.push(stopReason ?? `Reached max iterations (${maxIterations}) before meeting tolerance`);
   return buildMethodResult({
-    status: 'max_iterations_reached',
+    status: stopReason ? 'failed' : 'max_iterations_reached',
     input,
     iterations,
     finalAnswer: {
       root: round(lastC),
       functionValue: round(lastFC),
-      iterationsUsed: maxIterations,
+      iterationsUsed,
       converged: false,
-      reason: 'Maximum iterations reached',
+      reason: stopReason ?? 'Maximum iterations reached',
     },
     includeExplanation,
     includeGraphData,
@@ -175,6 +191,7 @@ function buildMethodResult({
   warnings,
   start,
 }) {
+  describeTrace(warnings, iterations.length, finalAnswer.iterationsUsed);
   return buildResult({
     method: 'Regula Falsi Method',
     status,

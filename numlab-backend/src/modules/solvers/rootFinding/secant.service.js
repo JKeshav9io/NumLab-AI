@@ -1,5 +1,7 @@
 'use strict';
 
+const { describeTrace, shouldRecord, validateRootWork } = require('../solverWork');
+
 const { compileExpression, evaluateAt } = require('../../../common/utils/mathParser');
 const {
   buildExplanation,
@@ -20,6 +22,7 @@ function solveSecant(params) {
     includeGraphData,
   } = params;
 
+  validateRootWork(maxIterations);
   const input = {
     equation,
     firstGuess,
@@ -32,20 +35,26 @@ function solveSecant(params) {
   const warnings = [];
   let x0 = firstGuess;
   let x1 = secondGuess;
-  const residualScale = Math.max(1, Math.abs(evaluateAt(f, { x: x0 })), Math.abs(evaluateAt(f, { x: x1 })));
+  let fX0 = evaluateAt(f, { x: x0 });
+  let fX1 = evaluateAt(f, { x: x1 });
+  const residualScale = Math.max(Math.abs(fX0), Math.abs(fX1));
 
+  let iterationsUsed = 0;
+  let lastRow;
+  let stopReason;
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
-    const fX0 = evaluateAt(f, { x: x0 });
-    const fX1 = evaluateAt(f, { x: x1 });
-    const denominator = fX1 - fX0;
+    const scale = Math.max(Math.abs(fX0), Math.abs(fX1));
+    const scaledF1 = scale === 0 ? 0 : fX1 / scale;
+    const denominator = scale === 0 ? 0 : scaledF1 - fX0 / scale;
 
     if (fX0 === 0 || fX1 === 0) {
       return buildMethodResult({ status: 'converged', input, iterations,
-        finalAnswer: { root: round(fX1 === 0 ? x1 : x0), functionValue: 0, iterationsUsed: iterations.length, converged: true, reason: 'Exact root found' },
+        finalAnswer: { root: round(fX1 === 0 ? x1 : x0), functionValue: 0, iterationsUsed, converged: true, reason: 'Exact root found' },
         includeExplanation, includeGraphData, f, graphMin: Math.min(firstGuess, secondGuess) - 2, graphMax: Math.max(firstGuess, secondGuess) + 2, warnings, start });
     }
 
-    if (Math.abs(denominator) <= Number.EPSILON * Math.max(Math.abs(fX0), Math.abs(fX1))) {
+    if (Math.abs(denominator) <= Number.EPSILON) {
+      if (lastRow && iterations.at(-1) !== lastRow) iterations.push(lastRow);
       warnings.push('Secant denominator is near zero; method cannot continue safely');
       return buildMethodResult({
         status: 'failed',
@@ -68,24 +77,29 @@ function solveSecant(params) {
       });
     }
 
-    const xNext = x1 - fX1 * (x1 - x0) / denominator;
+    const xNext = x1 - (scaledF1 / denominator) * (x1 - x0);
     if (!Number.isFinite(xNext)) {
+      if (lastRow && iterations.at(-1) !== lastRow) iterations.push(lastRow);
       warnings.push('Secant produced a non-finite iterate');
       return buildMethodResult({ status: 'diverged', input, iterations,
-        finalAnswer: { root: round(x1), functionValue: round(fX1), iterationsUsed: iterations.length, converged: false, reason: 'Non-finite iterate' },
+        finalAnswer: { root: round(x1), functionValue: round(fX1), iterationsUsed, converged: false, reason: 'Non-finite iterate' },
         includeExplanation, includeGraphData: false, f, warnings, start });
     }
+    const stalled = xNext === x1;
     const error = Math.abs(xNext - x1);
     const nextFunctionValue = evaluateAt(f, { x: xNext });
-    const toleranceReached = error <= tolerance && Math.abs(nextFunctionValue) <= tolerance * residualScale;
+    iterationsUsed = iteration;
+    const toleranceReached = error <= tolerance && Math.abs(nextFunctionValue) / residualScale <= tolerance;
     const exactRoot = nextFunctionValue === 0;
     const decision = exactRoot
       ? 'Exact root found, stop'
       : toleranceReached
         ? `Error ${round(error)} <= tolerance ${tolerance}, stop`
-        : 'Step or residual tolerance not reached, continue';
+        : stalled
+          ? 'The next iterate rounds to the current value, stop'
+          : 'Step or residual tolerance not reached, continue';
 
-    iterations.push({
+    lastRow = {
       iteration,
       x0: round(x0),
       x1: round(x1),
@@ -98,7 +112,8 @@ function solveSecant(params) {
       error: round(error),
       tolerance,
       decision,
-    });
+    };
+    if (exactRoot || toleranceReached || stalled || shouldRecord(iteration, maxIterations)) iterations.push(lastRow);
 
     if (exactRoot || toleranceReached) {
       const finalFunctionValue = nextFunctionValue;
@@ -124,21 +139,28 @@ function solveSecant(params) {
       });
     }
 
+    if (stalled) {
+      stopReason = 'The next iterate rounds to the current value';
+      break;
+    }
+
     x0 = x1;
     x1 = xNext;
+    fX0 = fX1;
+    fX1 = nextFunctionValue;
   }
 
-  warnings.push(`Reached max iterations (${maxIterations}) before meeting tolerance`);
+  warnings.push(stopReason ?? `Reached max iterations (${maxIterations}) before meeting tolerance`);
   return buildMethodResult({
-    status: 'max_iterations_reached',
+    status: stopReason ? 'failed' : 'max_iterations_reached',
     input,
     iterations,
     finalAnswer: {
       root: round(x1),
-      functionValue: round(evaluateAt(f, { x: x1 })),
-      iterationsUsed: maxIterations,
+      functionValue: round(fX1),
+      iterationsUsed,
       converged: false,
-      reason: 'Maximum iterations reached',
+      reason: stopReason ?? 'Maximum iterations reached',
     },
     includeExplanation,
     includeGraphData,
@@ -163,6 +185,7 @@ function buildMethodResult({
   warnings,
   start,
 }) {
+  describeTrace(warnings, iterations.length, finalAnswer.iterationsUsed);
   return buildResult({
     method: 'Secant Method',
     status,

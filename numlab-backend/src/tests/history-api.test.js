@@ -205,6 +205,47 @@ describe('Solver Run Persistence & History API', () => {
     expect(body.data.run.inputPayload.equation).toBe('x^2 - 9');
   });
 
+  test('history detail excludes an explanation belonging to another account', async () => {
+    const makeExplanation = (userId, label) => prisma.aiExplanation.create({
+      data: { userId, solverRunId: userARunId, promptHash: label, responseText: label },
+    });
+    const [own, foreign] = await Promise.all([
+      makeExplanation(userA.id, 'owner scope'),
+      makeExplanation(userB.id, 'foreign scope'),
+    ]);
+    const res = await fetch(`${baseUrl}/api/v1/users/me/history/${userARunId}`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    expect(res.status).toBe(200);
+    const { data: { run } } = await res.json();
+    expect(run.aiExplanations.map(({ id }) => id)).toContain(own.id);
+    expect(run.aiExplanations.map(({ id }) => id)).not.toContain(foreign.id);
+  });
+
+  test('detail optionally pages visible explanations without changing the legacy response', async () => {
+    const createdAt = new Date('2099-01-01T00:00:00Z');
+    await prisma.aiExplanation.createMany({
+      data: ['one', 'two', 'three'].map((responseText) => ({
+        userId: userA.id, solverRunId: userARunId, promptHash: responseText, responseText, createdAt,
+      })),
+    });
+    const url = `${baseUrl}/api/v1/users/me/history/${userARunId}`;
+    const options = { headers: { Authorization: `Bearer ${tokenA}` } };
+    const request = async (query = '') => {
+      const response = await fetch(url + query, options);
+      expect(response.status).toBe(200);
+      return (await response.json()).data;
+    };
+    const legacy = await request();
+    const first = await request('?explanationLimit=2');
+    const second = await request('?explanationLimit=2&explanationOffset=2');
+    expect(first.explanationPagination).toEqual({ limit: 2, offset: 0, hasMore: true });
+    expect(second.explanationPagination).toEqual({ limit: 2, offset: 2, hasMore: false });
+    expect([...first.run.aiExplanations, ...second.run.aiExplanations]).toEqual(legacy.run.aiExplanations);
+    expect(legacy.explanationPagination).toBeUndefined();
+    expect((await fetch(url + '?explanationLimit=101', options)).status).toBe(400);
+  });
+
   test('GET /api/v1/users/me/history/:runId returns 404 (not 403) when fetching another user run', async () => {
     // User A tries to access User B's run
     const res = await fetch(`${baseUrl}/api/v1/users/me/history/${userBRunId}`, {
@@ -326,7 +367,7 @@ describe('Solver Run Persistence & History API', () => {
     expect(res.status).toBe(500);
     expect(body.success).toBe(false);
     expect(body.error.code).toBe('DATABASE_ERROR');
-    expect(body.error.message).toBe('Failed to query solver runs for user');
+    expect(body.error.message).toBe('A database operation failed. Please retry.');
 
     // Crucial security check: raw Postgres error message & originalError must NOT appear in response body
     expect(responseText).not.toContain(rawPostgresErrorMessage);

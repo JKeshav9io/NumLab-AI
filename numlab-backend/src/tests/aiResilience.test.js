@@ -1,7 +1,7 @@
 'use strict';
 
 const { CircuitBreaker } = require('../modules/explanations/circuitBreaker');
-const { checkAiCallQuota, resetAiCallQuota, AI_CALL_LIMIT_MAX } = require('../common/middleware/rateLimiter');
+const { checkAiCallQuota, resetRateLimits, AI_CALL_LIMIT_MAX } = require('../common/middleware/rateLimiter');
 const { AppError } = require('../common/errors');
 
 describe('AI Resilience Layer (CircuitBreaker & Cost Quota)', () => {
@@ -98,9 +98,76 @@ describe('AI Resilience Layer (CircuitBreaker & Cost Quota)', () => {
     });
   });
 
+  test('late results from a closed epoch cannot reopen the recovered circuit', async () => {
+    const breaker = new CircuitBreaker({ failureThreshold: 1, cooldownMs: 10 });
+    const stale = Promise.withResolvers();
+    const request = breaker.execute(() => stale.promise);
+    const rejected = expect(request).rejects.toThrow('stale failure');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(100);
+    try {
+      await expect(breaker.execute(async () => { throw new Error('down'); })).rejects.toThrow('down');
+      now.mockReturnValue(110);
+      await expect(breaker.execute(async () => 'healthy')).resolves.toBe('healthy');
+      stale.reject(new Error('stale failure'));
+      await rejected;
+      expect(breaker.getState()).toBe('CLOSED');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  test('half-open admits one probe and a failed probe restarts cooldown', async () => {
+    const breaker = new CircuitBreaker({ failureThreshold: 1, cooldownMs: 10 });
+    const now = jest.spyOn(Date, 'now').mockReturnValue(100);
+    try {
+      breaker.recordFailure();
+      now.mockReturnValue(110);
+      const probe = Promise.withResolvers();
+      const first = breaker.execute(() => probe.promise);
+      const failure = expect(first).rejects.toThrow('still down');
+      const second = jest.fn();
+      await expect(breaker.execute(second)).rejects.toMatchObject({
+        details: { circuitState: 'HALF_OPEN' },
+      });
+      expect(second).not.toHaveBeenCalled();
+      probe.reject(new Error('still down'));
+      await failure;
+      expect(breaker.getState()).toBe('OPEN');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  test('scheduled database cleanup drains both operations even when one fails', async () => {
+    const repository = require('../db/repositories/aiExplanationRepository');
+    const refreshRepository = require('../db/repositories/refreshTokenRepository');
+    const { startDatabaseCleanup } = require('../db/cleanup');
+    const work = Promise.withResolvers();
+    const cleanup = jest.spyOn(repository, 'deleteExpiredCacheBatch').mockReturnValue(work.promise);
+    const refreshCleanup = jest.spyOn(refreshRepository, 'deleteExpired').mockRejectedValue(new Error('DB failure'));
+    jest.useFakeTimers();
+    const stop = startDatabaseCleanup();
+    try {
+      await jest.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(refreshCleanup).toHaveBeenCalledTimes(1);
+      const stopped = stop();
+      work.resolve(1);
+      await stopped;
+      await jest.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    } finally {
+      work.resolve(0);
+      await stop();
+      jest.useRealTimers();
+      cleanup.mockRestore();
+      refreshCleanup.mockRestore();
+    }
+  });
+
   describe('Cost-Aware AI Call Quota Tracker', () => {
     beforeEach(() => {
-      resetAiCallQuota();
+      resetRateLimits();
     });
 
     test('allows calls within quota and throws 429 when quota is exceeded', () => {

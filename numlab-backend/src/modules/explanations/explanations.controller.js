@@ -1,66 +1,113 @@
 'use strict';
 
+const { once } = require('node:events');
+const { finished } = require('node:stream/promises');
 const { sendSuccess } = require('../../common/utils');
+const { abortOnDisconnect } = require('../../common/utils/cancellation');
 const { explainSolverResult } = require('./explanation.service');
 const { validateExplainRequest } = require('./explanations.validator');
-const { once } = require('node:events');
+const logger = require('../../config/logger');
+const DELIVERY_TIMEOUT_MS = 5000;
 
-async function explain(req, res) {
-  const params = validateExplainRequest(req.body);
-  const result = await explainSolverResult({
-    ...params,
-    clientIp: req.ip || req.connection?.remoteAddress || 'anonymous',
+function explainParams(req) {
+  return {
+    ...validateExplainRequest(req.body),
+    clientIp: req.ip || 'anonymous',
     userId: req.user?.id || null,
-  });
-
-  return sendSuccess(res, result, req.id);
+  };
 }
 
-module.exports = {
-  explain,
-  stream,
-};
+async function explain(req, res) {
+  const params = explainParams(req);
+  const { signal, dispose } = abortOnDisconnect(res);
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const result = await explainSolverResult(params, { signal, trackWork: req.app.locals.trackWork });
+    if (!signal.aborted) sendSuccess(res, result, req.id);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  } finally {
+    dispose();
+  }
+}
 
 async function stream(req, res) {
-  // Validation errors retain the standard HTTP error envelope.
-  const params = validateExplainRequest(req.body);
-  const controller = new AbortController();
-  const disconnect = () => controller.abort();
-  res.on('close', disconnect);
-  res.status(200).set({
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': `${res.getHeader('Cache-Control') || 'no-cache'}, no-transform`,
-    'X-Accel-Buffering': 'no',
-  });
-  res.flushHeaders();
-  const write = async (event, data) => {
-    if (controller.signal.aborted) throw new Error('Client disconnected');
+  const params = explainParams(req);
+  const { signal, abort, dispose } = abortOnDisconnect(res);
+  const write = async (event, data, upstream = signal) => {
+    const delivery = AbortSignal.any([signal, upstream, AbortSignal.timeout(DELIVERY_TIMEOUT_MS)]);
+    delivery.throwIfAborted();
     if (!res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) {
-      await once(res, 'drain', { signal: controller.signal });
+      try {
+        await once(res, 'drain', { signal: delivery });
+      } catch (error) {
+        if (!upstream.aborted) {
+          abort();
+          res.destroy();
+        }
+        throw error;
+      }
     }
   };
-  const heartbeat = setInterval(() => {
-    if (!res.writableNeedDrain && !res.destroyed) res.write(': keep-alive\n\n');
-  }, 15000);
+
+  let heartbeat;
+  const startStream = async (upstream) => {
+    if (res.headersSent) return;
+    res.status(200).set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'private, no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+    });
+    await write('ready', {}, upstream);
+    heartbeat = setInterval(() => {
+      if (!res.writableNeedDrain && !res.destroyed) res.write(': keep-alive\n\n');
+    }, 15_000);
+    heartbeat.unref();
+  };
+  const end = async () => {
+    clearInterval(heartbeat);
+    res.end();
+    await finished(res, {
+      cleanup: true,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(DELIVERY_TIMEOUT_MS)]),
+    });
+  };
+
   try {
-    await write('ready', {});
-    const result = await explainSolverResult({
-      ...params,
-      clientIp: req.ip || 'anonymous',
-      userId: req.user?.id || null,
-    }, { signal: controller.signal, onDelta: (text) => write('delta', { text }) });
+    const result = await explainSolverResult(params, {
+      signal,
+      trackWork: req.app.locals.trackWork,
+      onAccepted: startStream,
+      onDelta: async (text, upstream) => {
+        await startStream(upstream);
+        await write('delta', { text }, upstream);
+      },
+    });
     await write('complete', { explanation: result.explanation, focus: result.focus, source: result.source });
+    await end();
   } catch (error) {
-    if (!controller.signal.aborted) {
-      const rateLimited = error.statusCode === 429;
+    if (signal.aborted) return;
+    if (!res.headersSent) throw error;
+    if (res.writableEnded || res.writableNeedDrain) {
+      res.destroy();
+      return;
+    }
+    const rateLimited = error.statusCode === 429;
+    if (!rateLimited) logger.warn({ code: error.code, requestId: req.id }, 'Streaming explanation failed');
+    try {
       await write('error', {
         code: rateLimited ? 'RATE_LIMIT_EXCEEDED' : 'AI_SERVICE_ERROR',
         message: rateLimited ? 'AI explanation limit reached. Please wait before retrying.' : 'The explanation could not be completed. Please retry.',
-      }).catch(() => {});
+        ...(rateLimited ? { retryAfterSeconds: error.details?.retryAfterSeconds } : {}),
+      });
+      await end();
+    } catch {
+      res.destroy();
     }
   } finally {
     clearInterval(heartbeat);
-    res.off('close', disconnect);
-    res.end();
+    dispose();
   }
 }
+
+module.exports = { explain, stream };

@@ -1,28 +1,12 @@
 'use strict';
 
-const { evaluateAt } = require('../../../common/utils/mathParser');
+const { sampleFunctionGraph } = require('../../../common/utils/mathParser');
 const round = require('../../../common/utils/round');
 
-const DEFAULT_GRAPH_POINT_COUNT = 80;
-
-function buildFunctionGraphData(compiled, minX, maxX, pointCount = DEFAULT_GRAPH_POINT_COUNT) {
-  const points = [];
+function buildFunctionGraphData(compiled, minX, maxX) {
   const start = minX === maxX ? minX - 1 : minX;
   const end = minX === maxX ? maxX + 1 : maxX;
-
-  for (let i = 0; i <= pointCount; i++) {
-    const fraction = i / pointCount;
-    const x = i === pointCount ? end : start * (1 - fraction) + end * fraction;
-    try {
-      points.push({ x: round(x), y: round(evaluateAt(compiled, { x })) });
-    } catch (error) {
-      // Plotting outside the domain must not invalidate a valid calculation.
-      if (error.code !== 'EVAL_FAILED') throw error;
-      points.push({ x: round(x), y: null });
-    }
-  }
-
-  return points;
+  return sampleFunctionGraph(compiled, start, end);
 }
 
 function buildExplanation(methodName, status, iterationsUsed, reason, steps, options = {}) {

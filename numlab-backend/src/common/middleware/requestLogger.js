@@ -9,7 +9,7 @@ module.exports = function requestLogger(req, res, next) {
     logger.info({
       requestId: req.id,
       method: req.method,
-      path: req.originalUrl,
+      route: typeof req.route?.path === 'string' ? req.route.path : undefined,
       statusCode: res.statusCode,
       durationMs: Date.now() - start,
     }, 'Request completed');

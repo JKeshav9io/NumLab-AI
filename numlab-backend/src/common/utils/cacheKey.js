@@ -20,7 +20,7 @@ function canonicalize(value) {
     return value.map(canonicalize);
   }
 
-  const sortedObj = {};
+  const sortedObj = Object.create(null);
   const keys = Object.keys(value).sort();
   for (const key of keys) {
     if (value[key] !== undefined) {
@@ -38,6 +38,10 @@ function canonicalize(value) {
  */
 function canonicalJson(value) {
   return JSON.stringify(canonicalize(value));
+}
+
+function hashCanonical(value) {
+  return crypto.createHash('sha256').update(canonicalJson(value)).digest('hex');
 }
 
 /**
@@ -63,12 +67,12 @@ function generatePromptHash({ solverResult, focus = 'steps', includeGraphSummary
     includeGraphSummary: Boolean(includeGraphSummary),
   };
 
-  const canonicalString = canonicalJson(normalized);
-  return crypto.createHash('sha256').update(canonicalString).digest('hex');
+  return hashCanonical(normalized);
 }
 
 module.exports = {
   canonicalize,
   canonicalJson,
+  hashCanonical,
   generatePromptHash,
 };

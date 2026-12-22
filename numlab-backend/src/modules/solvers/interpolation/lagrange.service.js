@@ -23,9 +23,11 @@ function solveLagrangeInterpolation(params) {
     warnings.push('High-degree Lagrange interpolation may oscillate with more than 10 points');
   }
 
+  let predictedY = 0;
   const iterations = points.map((point, index) => {
     const basisValue = computeBasis(points, index, targetX);
     const termContribution = point.y * basisValue;
+    predictedY += termContribution;
 
     return {
       term: index + 1,
@@ -36,8 +38,6 @@ function solveLagrangeInterpolation(params) {
       substitution: `Term ${index + 1} = ${round(point.y)} * ${round(basisValue)} = ${round(termContribution)}`,
     };
   });
-
-  const predictedY = evaluateLagrange(points, targetX);
 
   return buildResult({
     method: 'Lagrange Interpolation',

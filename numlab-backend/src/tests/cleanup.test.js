@@ -131,9 +131,37 @@ describe('TTL cleanup for expired records', () => {
   });
 
   test('safely handles database failures', async () => {
-    jest.spyOn(prisma.refreshToken, 'deleteMany').mockRejectedValueOnce(new Error('Simulated DB failure'));
+    jest.spyOn(prisma, '$executeRaw').mockRejectedValueOnce(new Error('Simulated DB failure'));
 
     await expect(cleanupExpiredRefreshTokens()).rejects.toThrow();
     jest.restoreAllMocks();
+  });
+
+  test('concurrent refresh cleanup removes bounded, disjoint batches and keeps unexpired rows', async () => {
+    const prefix = crypto.randomBytes(8).toString('hex');
+    const cutoff = new Date('1970-01-02T00:00:00Z');
+    const rows = Array.from({ length: 1001 }, (_, i) => ({
+      userId: testUser.id,
+      tokenHash: `${prefix}-${i}`,
+      expiresAt: i < 1000 ? new Date('1970-01-01T00:00:00Z') : new Date('2099-01-01T00:00:00Z'),
+    }));
+    await prisma.refreshToken.createMany({ data: rows });
+    const where = { userId: testUser.id, tokenHash: { startsWith: prefix } };
+    try {
+      const counts = await Promise.all([
+        cleanupExpiredRefreshTokens(cutoff),
+        cleanupExpiredRefreshTokens(cutoff),
+      ]);
+      for (const count of counts) {
+        expect(count).toBeGreaterThan(0);
+        expect(count).toBeLessThanOrEqual(500);
+      }
+      const leftover = await prisma.refreshToken.count({ where });
+      expect(leftover).toBe(rows.length - counts[0] - counts[1]);
+      expect(await cleanupExpiredRefreshTokens(cutoff)).toBe(leftover - 1);
+      expect(await prisma.refreshToken.count({ where })).toBe(1);
+    } finally {
+      await prisma.refreshToken.deleteMany({ where });
+    }
   });
 });

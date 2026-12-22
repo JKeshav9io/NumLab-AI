@@ -66,4 +66,38 @@ describe('Explanation prompt builder', () => {
       value: null,
     });
   });
+
+  test('serializes a numerical projection and leaves unrelated metadata out of the prompt', () => {
+    const messages = buildExplainMessages({
+      solverResult: {
+        method: 'Bisection Method',
+        status: 'converged',
+        input: { equation: 'x^2 - 4', email: 'hidden@example.test' },
+        finalAnswer: { root: 2, userId: 'private-account' },
+        iterations: [{ iteration: 1, formulaTemplate: 'Evaluate f(x)', internal: 'private-note' }],
+        graphData: { originalPoints: [{ x: 1, y: 2, name: 'private-point' }] },
+        executionTimeMs: 17,
+      },
+      focus: 'steps',
+      includeGraphSummary: true,
+    });
+    expect(JSON.parse(messages[1].content)).toMatchObject({
+      input: { equation: 'x^2 - 4' },
+      finalAnswer: { root: 2 },
+      graphDataSummary: { originalPoints: { firstItem: { x: 1, y: 2 } } },
+    });
+    expect(messages[1].content).not.toMatch(/private|hidden@example|executionTimeMs/);
+  });
+
+  test('rejects an oversized projected prompt before provider work', () => {
+    const values = Array.from({ length: 32 }, () => Array(32).fill(1.23456789012345e100));
+    expect(() => buildExplainMessages({
+      solverResult: {
+        method: 'Jacobi',
+        status: 'converged',
+        finalAnswer: { first: values, second: values },
+      },
+      focus: 'steps',
+    })).toThrow(/prompt limit/);
+  });
 });

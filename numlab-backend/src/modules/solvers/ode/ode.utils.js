@@ -1,7 +1,9 @@
 'use strict';
 
 const { compileExpression, evaluateAt } = require('../../../common/utils/mathParser');
+const { AppError, errorCodes } = require('../../../common/errors');
 const round = require('../../../common/utils/round');
+const { MAX_ODE_STEPS, requireProgress } = require('../solverWork');
 
 const STEP_MULTIPLE_TOLERANCE = 1e-10;
 
@@ -24,11 +26,33 @@ function resolveSteps(params) {
   return Math.round((params.xn - params.x0) / params.h);
 }
 
-function compileDerivative(equation) {
-  const compiled = compileExpression(equation);
+function validateStepGrid(params, steps) {
+  const { x0, h, xn } = params;
+  if (!Number.isSafeInteger(steps) || steps < 1 || steps > MAX_ODE_STEPS
+    || (xn !== undefined && !isWholeStepMultiple(x0, xn, h))) {
+    throw new AppError('ODE requires a whole number of steps from 1 to 10000', 400, errorCodes.SOLVER_PRECONDITION_FAILED);
+  }
+  const end = xn ?? x0 + steps * h;
+  requireProgress(x0, x0 + h, 'h is too small to advance x at this scale');
+  requireProgress(x0, end, 'ODE endpoint is outside the finite numerical range');
+  requireProgress(end - h, end, 'h is too small to advance x at the endpoint scale');
+}
 
+function advanceX(x, nextX) {
+  return requireProgress(x, nextX, 'h cannot advance x within the finite numerical range');
+}
+
+function gridX({ x0, h, xn }, step, steps) {
+  return step === steps && xn !== undefined ? xn : x0 + step * h;
+}
+
+function compileDerivative(equation, evaluations) {
+  const compiled = compileExpression(equation, { allowY: true, evaluations });
+  const scope = new Map();
   return function derivative(x, y) {
-    return evaluateAt(compiled, { x, y });
+    scope.set('x', x);
+    scope.set('y', y);
+    return evaluateAt(compiled, scope);
   };
 }
 
@@ -72,18 +96,21 @@ function buildResult({ method, input, iterations, finalAnswer, explanation, grap
 
 function isWholeStepMultiple(x0, xn, h) {
   const rawSteps = (xn - x0) / h;
-  return rawSteps > 0 && Math.abs(rawSteps - Math.round(rawSteps)) <= STEP_MULTIPLE_TOLERANCE;
+  return Math.round(rawSteps) >= 1 && Math.abs(rawSteps - Math.round(rawSteps)) <= STEP_MULTIPLE_TOLERANCE;
 }
 
 module.exports = {
   STEP_MULTIPLE_TOLERANCE,
+  advanceX,
   buildExplanation,
   buildFinalAnswer,
   buildGraphData,
   buildInput,
   buildResult,
   compileDerivative,
+  gridX,
   isWholeStepMultiple,
   resolveSteps,
   round,
+  validateStepGrid,
 };

@@ -1,13 +1,15 @@
 'use strict';
 
 const { AppError, errorCodes } = require('../../../common/errors');
+const { describeTrace, MAX_LINEAR_TRACE_TERMS, MAX_TRACE_ROWS, shouldRecord, validateLinearWork } = require('../solverWork');
 const {
   buildExplanation,
   buildResult,
   hasZeroDiagonal,
   isDiagonallyDominant,
   maxAbsDifference,
-  residualVector,
+  residualNorm,
+  iterationFormulas,
   verifySolution,
   round,
   roundMatrix,
@@ -25,6 +27,7 @@ function solveGaussSeidel(params) {
     includeExplanation,
   } = params;
   const n = matrix.length;
+  validateLinearWork(n, maxIterations);
   const input = {
     matrix: roundMatrix(matrix),
     constants: roundVector(constants),
@@ -34,6 +37,7 @@ function solveGaussSeidel(params) {
   };
   const warnings = [];
   const iterations = [];
+  const traceLimit = Math.min(MAX_TRACE_ROWS, Math.floor(MAX_LINEAR_TRACE_TERMS / (n * n)));
 
   if (hasZeroDiagonal(matrix)) {
     throw new AppError(
@@ -51,27 +55,27 @@ function solveGaussSeidel(params) {
 
   let current = initialGuess ? initialGuess.slice() : Array(n).fill(0);
 
+  const residualScale = Math.max(1, ...constants.map(Math.abs));
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     const previous = current.slice();
-    const formulas = [];
 
     for (let row = 0; row < n; row++) {
+      const coefficients = matrix[row];
       let sum = constants[row];
-      const terms = [];
 
       for (let col = 0; col < n; col++) {
         if (col !== row) {
-          sum -= matrix[row][col] * current[col];
-          terms.push(`${round(matrix[row][col])}*${round(current[col])}`);
+          sum -= coefficients[col] * current[col];
         }
       }
 
-      current[row] = sum / matrix[row][row];
-      formulas.push(`x${row + 1} = (${round(constants[row])} - ${terms.join(' - ') || '0'}) / ${round(matrix[row][row])}`);
+      current[row] = sum / coefficients[row];
     }
 
     const error = maxAbsDifference(current, previous);
-    const isDiverged = current.some((val) => !Number.isFinite(val) || Math.abs(val) > DIVERGENCE_THRESHOLD)
+    const record = shouldRecord(iteration, maxIterations, traceLimit);
+    const norm = record || error <= tolerance ? residualNorm(matrix, constants, current) : null;
+    const isDiverged = (norm !== null && !Number.isFinite(norm)) || current.some((val) => !Number.isFinite(val) || Math.abs(val) > DIVERGENCE_THRESHOLD)
       || !Number.isFinite(error)
       || error > DIVERGENCE_THRESHOLD;
 
@@ -81,7 +85,7 @@ function solveGaussSeidel(params) {
         iteration,
         previous: roundVector(previous),
         current: current.map((val) => (Number.isFinite(val) ? round(val) : null)),
-        formulas,
+        formulas: iterationFormulas(matrix, constants, previous, current),
         error: Number.isFinite(error) ? round(error) : null,
         tolerance,
         decision: 'Divergence detected: values exceeded threshold or became non-finite, stop',
@@ -102,27 +106,33 @@ function solveGaussSeidel(params) {
       });
     }
 
-    const verification = verifySolution(matrix, constants, current);
-    const toleranceReached = error <= tolerance && verification.scaledResidualNorm <= tolerance;
+    const scaledResidualNorm = norm === null ? null : norm / residualScale;
+    const toleranceReached = error <= tolerance && scaledResidualNorm <= tolerance;
 
-    iterations.push({
-      iteration,
-      previous: roundVector(previous),
-      current: roundVector(current),
-      formulas,
-      error: round(error),
-      residualNorm: verification.residualNorm,
-      scaledResidualNorm: verification.scaledResidualNorm,
-      tolerance,
-      decision: toleranceReached
-        ? `Error ${round(error)} <= tolerance ${tolerance}, stop`
-        : 'Step or residual tolerance not reached, continue',
-    });
+    const stalled = error === 0 && !toleranceReached;
+    if (toleranceReached || stalled || record) {
+      iterations.push({
+        iteration,
+        previous: roundVector(previous),
+        current: roundVector(current),
+        formulas: iterationFormulas(matrix, constants, previous, current),
+        error: round(error),
+        residualNorm: norm,
+        scaledResidualNorm,
+        tolerance,
+        decision: toleranceReached
+          ? `Error ${round(error)} <= tolerance ${tolerance}, stop`
+          : stalled
+            ? 'Iterates stopped changing before the residual met tolerance, stop'
+            : 'Step or residual tolerance not reached, continue',
+      });
+    }
 
-    if (toleranceReached) {
+    if (toleranceReached || stalled) {
+      if (stalled) warnings.push('Iterates stopped changing before the residual met tolerance');
       return buildIterativeResult({
         method: 'Gauss-Seidel Method',
-        status: 'converged',
+        status: stalled ? 'failed' : 'converged',
         input,
         iterations,
         solution: current,
@@ -130,7 +140,7 @@ function solveGaussSeidel(params) {
         constants,
         includeExplanation,
         warnings,
-        reason: 'Tolerance reached',
+        reason: stalled ? 'Iterates stagnated at machine precision' : 'Tolerance reached',
         start,
       });
     }
@@ -166,6 +176,9 @@ function buildIterativeResult({
   reason,
   start,
 }) {
+  const iterationsUsed = iterations.at(-1).iteration;
+  describeTrace(warnings, iterations.length, iterationsUsed);
+  const verification = verifySolution(matrix, constants, solution);
   return buildResult({
     method,
     status,
@@ -173,15 +186,15 @@ function buildIterativeResult({
     iterations,
     finalAnswer: {
       solution: roundVector(solution),
-      residuals: residualVector(matrix, constants, solution),
-      verification: verifySolution(matrix, constants, solution),
+      residuals: verification.residuals,
+      verification,
       variables: buildVariableMap(solution),
-      iterationsUsed: iterations.length,
+      iterationsUsed,
       converged: status === 'converged',
       reason,
     },
     explanation: includeExplanation
-      ? buildExplanation(method, status, iterations.length, reason, [
+      ? buildExplanation(method, status, iterationsUsed, reason, [
         'Rearrange each equation to solve for its diagonal variable.',
         'Update each variable immediately and use that newest value in later equations.',
         'Use the largest absolute change between successive vectors as the error.',

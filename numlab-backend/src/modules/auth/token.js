@@ -5,23 +5,28 @@ const jwt = require('jsonwebtoken');
 const env = require('../../config/env');
 const { AppError, errorCodes } = require('../../common/errors');
 
-const ACCESS_TOKEN_EXPIRES_IN = '15m'; // 15 minutes
+const ACCESS_TOKEN_EXPIRY_SECONDS = 15 * 60;
+const JWT_ALGORITHM = 'HS256';
+const JWT_ISSUER = 'numlab-backend';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Generates a short-lived access token (15 minutes).
  * @param {string} userId - User UUID
  * @returns {string} Signed JWT access token
  */
-function generateAccessToken(userId) {
+function generateAccessToken(userId, sessionId) {
   return jwt.sign(
     {
       sub: userId,
       type: 'access',
+      sid: sessionId,
     },
     env.JWT_SECRET,
     {
-      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
-      issuer: 'numlab-backend',
+      algorithm: JWT_ALGORITHM,
+      expiresIn: ACCESS_TOKEN_EXPIRY_SECONDS,
+      issuer: JWT_ISSUER,
     }
   );
 }
@@ -39,8 +44,9 @@ function generateRefreshToken(userId) {
     },
     env.JWT_SECRET,
     {
-      expiresIn: env.JWT_EXPIRES_IN,
-      issuer: 'numlab-backend',
+      algorithm: JWT_ALGORITHM,
+      expiresIn: env.JWT_REFRESH_TTL_SECONDS,
+      issuer: JWT_ISSUER,
       jwtid: crypto.randomUUID(),
     }
   );
@@ -64,12 +70,17 @@ function verifyToken(token, expectedType = 'access') {
 
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET, {
-      issuer: 'numlab-backend',
+      algorithms: [JWT_ALGORITHM],
+      issuer: JWT_ISSUER,
     });
 
-    if (decoded.type !== expectedType) {
+    if (decoded.type !== expectedType || typeof decoded.sub !== 'string'
+      || !UUID.test(decoded.sub) || !Number.isSafeInteger(decoded.exp)
+      || !Number.isSafeInteger(decoded.iat) || decoded.exp <= decoded.iat
+      || (expectedType === 'access' && decoded.sid !== undefined
+        && (typeof decoded.sid !== 'string' || !UUID.test(decoded.sid)))) {
       throw new AppError(
-        `Invalid token type: expected ${expectedType} token`,
+        'Invalid authentication token claims',
         401,
         errorCodes.INVALID_TOKEN
       );
@@ -118,9 +129,10 @@ function hashToken(token) {
 }
 
 module.exports = {
-  ACCESS_TOKEN_EXPIRES_IN,
+  ACCESS_TOKEN_EXPIRY_SECONDS,
   generateAccessToken,
   generateRefreshToken,
   verifyToken,
   hashToken,
+  refreshTokenExpiresAt: (token) => new Date(jwt.decode(token).exp * 1000),
 };

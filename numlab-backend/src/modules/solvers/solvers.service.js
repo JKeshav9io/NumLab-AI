@@ -1,5 +1,8 @@
 'use strict';
 
+const { checkHeavySolveQuota } = require('../../common/middleware/rateLimiter');
+const { resolveSteps } = require('./ode/ode.utils');
+
 const logger = require('../../config/logger');
 const solverRunRepository = require('../../db/repositories/solverRunRepository');
 const { solveBisection } = require('./rootFinding/bisection.service');
@@ -139,7 +142,17 @@ function runFunctionFiniteDifference(params, context = {}) {
 }
 
 async function runSolver(method, solver, params, context = {}) {
+  const iterations = method.startsWith('ode/') ? resolveSteps(params) : params.maxIterations;
+  const linearWork = params.maxIterations && params.matrix
+    ? params.maxIterations * params.matrix.length ** 2
+    : 0;
+  if (context.clientIp && (Math.max(iterations || 0, params.subintervals || 0) > 1000 || linearWork > 500_000)) {
+    checkHeavySolveQuota(context.clientIp, context.userId);
+  }
   const result = solver(params);
+  const calculationSteps = result.finalAnswer.iterationsUsed
+    ?? result.finalAnswer.stepsUsed
+    ?? (params.subintervals === undefined ? result.iterations.length : params.subintervals + 1);
 
   logger.info({
     requestId: context.requestId,
@@ -147,7 +160,7 @@ async function runSolver(method, solver, params, context = {}) {
     method,
     status: result.status,
     executionTimeMs: result.executionTimeMs,
-    iterationCount: Array.isArray(result.iterations) ? result.iterations.length : 0,
+    iterationCount: calculationSteps,
     warningCount: Array.isArray(result.warnings) ? result.warnings.length : 0,
   }, 'Solve completed');
 

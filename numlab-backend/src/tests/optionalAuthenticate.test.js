@@ -1,5 +1,10 @@
 'use strict';
 
+jest.mock('../db/repositories/refreshTokenRepository', () => ({
+  hasActiveSession: jest.fn().mockResolvedValue(true),
+}));
+
+const { randomUUID } = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const optionalAuthenticate = require('../common/middleware/optionalAuthenticate');
@@ -35,10 +40,11 @@ test('optional authentication returns 401 for expired access tokens', () => {
   expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 401, code: 'TOKEN_EXPIRED' }));
 });
 
-test('optional authentication attaches the owner of a valid access token', () => {
-  const req = { headers: { authorization: `Bearer ${generateAccessToken('user')}` } };
+test('optional authentication attaches the owner of a valid access token', async () => {
+  const userId = randomUUID();
+  const req = { headers: { authorization: `Bearer ${generateAccessToken(userId, randomUUID())}` } };
   const next = jest.fn();
-  optionalAuthenticate(req, {}, next);
-  expect(req.user).toEqual({ id: 'user' });
+  await optionalAuthenticate(req, {}, next);
+  expect(req.user).toEqual({ id: userId });
   expect(next).toHaveBeenCalledWith();
 });

@@ -1,7 +1,7 @@
 'use strict';
 
 const { prisma } = require('../db');
-const { generateAccessToken } = require('../modules/auth/token');
+const { createTestSession } = require('./helpers/authSession');
 
 describe('Authenticated profile name update', () => {
   let server, baseUrl, owner, other, token;
@@ -17,7 +17,7 @@ describe('Authenticated profile name update', () => {
       ids.push(user.id);
       if (index === 0) owner = user; else other = user;
     }
-    token = generateAccessToken(owner.id);
+    ({ accessToken: token } = await createTestSession(owner.id));
   });
   afterAll(async () => {
     try { await prisma.user.deleteMany({ where: { id: { in: ids } } }); }
@@ -64,9 +64,11 @@ describe('Authenticated profile name update', () => {
     expect((await request({ name: 'Invalid' }, 'invalid')).status).toBe(401);
   });
   test('a deleted account cannot update its name', async () => {
+    const { accessToken } = await createTestSession(other.id);
     await prisma.user.update({ where: { id: other.id }, data: { deletedAt: new Date() } });
-    const result = await request({ name: 'Deleted' }, generateAccessToken(other.id));
-    expect([401, 404]).toContain(result.status);
+    const result = await request({ name: 'Deleted' }, accessToken);
+    expect(result.status).toBe(401);
+    expect(result.body.error.code).toBe('TOKEN_REVOKED');
     expect((await prisma.user.findUnique({ where: { id: other.id } })).name).toBeNull();
   });
 });

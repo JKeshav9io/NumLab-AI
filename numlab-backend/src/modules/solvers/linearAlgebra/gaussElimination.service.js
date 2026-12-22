@@ -7,7 +7,6 @@ const {
   cloneMatrix,
   latexNumber,
   cloneVector,
-  residualVector,
   verifySolution,
   round,
   roundMatrix,
@@ -31,6 +30,8 @@ function solveGaussElimination(params) {
   const pivotThreshold = Number.EPSILON * n * Math.max(...matrix.flat().map(Math.abs));
   const iterations = [];
   const warnings = [];
+  const fullSnapshots = n <= 8;
+  if (!fullSnapshots) warnings.push('Matrix snapshots show row swaps and the end of each pivot stage.');
 
   for (let pivotIndex = 0; pivotIndex < n - 1; pivotIndex++) {
     const maxRow = findPivotRow(a, pivotIndex);
@@ -63,9 +64,9 @@ function solveGaussElimination(params) {
       const factor = a[row][pivotIndex] / a[pivotIndex][pivotIndex];
 
       for (let col = pivotIndex; col < n; col++) {
-        a[row][col] -= factor * a[pivotIndex][col];
+        a[row][col] = round(a[row][col] - factor * a[pivotIndex][col]);
       }
-      b[row] -= factor * b[pivotIndex];
+      b[row] = round(b[row] - factor * b[pivotIndex]);
 
       iterations.push({
         step: iterations.length + 1,
@@ -76,8 +77,7 @@ function solveGaussElimination(params) {
         formulaTemplate: 'R_target = R_target - factor * R_pivot',
         substitution: `R${row + 1} = R${row + 1} - (${round(factor)}) * R${pivotIndex + 1}`,
         rowOperation: `R_{${row + 1}} \\leftarrow R_{${row + 1}} - (${latexNumber(factor)}) R_{${pivotIndex + 1}}`,
-        matrix: roundMatrix(a),
-        constants: roundVector(b),
+        ...(fullSnapshots || row === n - 1 ? { matrix: roundMatrix(a), constants: roundVector(b) } : {}),
       });
     }
   }
@@ -104,7 +104,7 @@ function solveGaussElimination(params) {
     iterations,
     finalAnswer: {
       solution: roundVector(solution),
-      residuals: residualVector(matrix, constants, solution),
+      residuals: verification.residuals,
       variables: buildVariableMap(solution),
       verification,
       converged: accurate,
@@ -145,7 +145,7 @@ function backSubstitute(matrix, constants, iterations) {
       sum -= matrix[row][col] * solution[col];
     }
 
-    solution[row] = sum / matrix[row][row];
+    solution[row] = round(sum / matrix[row][row]);
     iterations.push({
       step: iterations.length + 1, phase: 'back-substitution', variable: row + 1,
       value: solution[row], numerator: sum, pivot: matrix[row][row],

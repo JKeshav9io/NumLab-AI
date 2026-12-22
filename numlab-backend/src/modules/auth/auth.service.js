@@ -1,5 +1,8 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
+const { checkRefreshQuota } = require('../../common/middleware/rateLimiter');
+
 const { prisma } = require('../../db');
 const userRepository = require('../../db/repositories/userRepository');
 const refreshTokenRepository = require('../../db/repositories/refreshTokenRepository');
@@ -9,13 +12,11 @@ const {
   generateRefreshToken,
   verifyToken,
   hashToken,
+  refreshTokenExpiresAt,
+  ACCESS_TOKEN_EXPIRY_SECONDS,
 } = require('./token');
 const { AppError, errorCodes } = require('../../common/errors');
 const logger = require('../../config/logger');
-
-// 7 days in milliseconds for refresh token expiration calculation
-const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const ACCESS_TOKEN_EXPIRY_SECONDS = 15 * 60; // 900 seconds (15 min)
 
 /**
  * Registers a new user and issues their initial token pair.
@@ -26,28 +27,14 @@ const ACCESS_TOKEN_EXPIRY_SECONDS = 15 * 60; // 900 seconds (15 min)
 async function register(email, password) {
   const normalizedEmail = email.toLowerCase().trim();
 
-  // Check if user already exists
-  const existingUser = await userRepository.findByEmail(normalizedEmail);
-  if (existingUser) {
-    throw new AppError(
-      'A user with this email address already exists',
-      409,
-      errorCodes.CONFLICT,
-      { field: 'email' }
-    );
-  }
-
-  // Hash password with bcrypt cost factor 12
   const passwordHash = await hashPassword(password);
 
-  // Persist user record
-  const user = await userRepository.createUser({
-    email: normalizedEmail,
-    passwordHash,
+  const { user, tokens } = await prisma.$transaction(async (tx) => {
+    // The unique email constraint resolves concurrent registration attempts.
+    const user = await userRepository.createUser({ email: normalizedEmail, passwordHash }, tx);
+    const tokens = await issueTokenPair(user.id, tx);
+    return { user, tokens };
   });
-
-  // Issue token pair
-  const tokens = await issueTokenPair(user.id);
 
   logger.info({ userId: user.id }, 'User registered successfully');
 
@@ -91,13 +78,16 @@ async function login(email, password) {
     );
   }
 
-  // Update last login timestamp asynchronously
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { lastLoginAt: new Date() },
+  const tokens = await prisma.$transaction(async (tx) => {
+    const updated = await tx.user.updateMany({
+      where: { id: user.id, deletedAt: null },
+      data: { lastLoginAt: new Date() },
+    });
+    if (!updated.count) {
+      throw new AppError('Invalid email or password', 401, errorCodes.INVALID_CREDENTIALS);
+    }
+    return issueTokenPair(user.id, tx);
   });
-
-  const tokens = await issueTokenPair(user.id);
 
   logger.info({ userId: user.id }, 'User logged in successfully');
 
@@ -115,33 +105,27 @@ async function login(email, password) {
 async function refresh(rawRefreshToken, requestId) {
   // Verify token format and signature
   const decoded = verifyToken(rawRefreshToken, 'refresh');
+  checkRefreshQuota(decoded.sub);
   const tokenHash = hashToken(rawRefreshToken);
 
-  // Look up stored active token in database
-  const lookupStarted = Date.now();
-  const storedToken = await refreshTokenRepository.findByTokenHash(tokenHash)
-    .finally(() => logger.info({ requestId, operation: 'refresh.lookup', elapsedMs: Date.now() - lookupStarted }, 'DB timing'));
-  if (!storedToken) {
-    throw new AppError(
-      'Refresh token is invalid or has been revoked',
-      401,
-      errorCodes.TOKEN_REVOKED
-    );
-  }
-
   const tokens = await prisma.$transaction(async (tx) => {
+    if (!await refreshTokenRepository.lockActiveUser(decoded.sub, tx)) throw revokedRefreshToken();
+    // Legacy rows can outlive their signed JWT. Recheck after waiting on the lock.
+    if (Date.now() >= decoded.exp * 1000) {
+      throw new AppError('Authentication token has expired', 401, errorCodes.TOKEN_EXPIRED);
+    }
+
+    const lookupStarted = Date.now();
+    const storedToken = await refreshTokenRepository.findByTokenHash(tokenHash, tx)
+      .finally(() => logger.info({ requestId, operation: 'refresh.lookup', elapsedMs: Date.now() - lookupStarted }, 'DB timing'));
+    if (!storedToken) throw revokedRefreshToken();
+
     // A concurrent rotation must not consume the same token twice.
     const revokeStarted = Date.now();
     const revokedCount = await refreshTokenRepository.revokeToken(tokenHash, tx)
       .finally(() => logger.info({ requestId, operation: 'refresh.revoke', elapsedMs: Date.now() - revokeStarted }, 'DB timing'));
-    if (!revokedCount) {
-      throw new AppError(
-        'Refresh token is invalid or has been revoked',
-        401,
-        errorCodes.TOKEN_REVOKED
-      );
-    }
-    return issueTokenPair(decoded.sub, tx, requestId);
+    if (!revokedCount) throw revokedRefreshToken();
+    return issueTokenPair(decoded.sub, tx, requestId, storedToken.sessionId);
   });
 
   logger.info({ userId: decoded.sub }, 'Refresh token rotated successfully');
@@ -151,18 +135,32 @@ async function refresh(rawRefreshToken, requestId) {
   };
 }
 
+function revokedRefreshToken() {
+  return new AppError('Refresh token is invalid or has been revoked', 401, errorCodes.TOKEN_REVOKED);
+}
+
 /**
  * Revokes a specific refresh token (logging out current session).
  * @param {string} rawRefreshToken
  * @returns {Promise<{ message: string }>}
  */
 async function logout(rawRefreshToken) {
-  if (rawRefreshToken) {
-    const tokenHash = hashToken(rawRefreshToken);
-    await refreshTokenRepository.revokeToken(tokenHash);
+  const result = { message: 'Logged out successfully' };
+  let decoded;
+  try {
+    decoded = verifyToken(rawRefreshToken, 'refresh');
+  } catch (error) {
+    if (error.statusCode === 401) return result;
+    throw error;
   }
+  await prisma.$transaction(async (tx) => {
+    if (!await refreshTokenRepository.lockActiveUser(decoded.sub, tx)) return;
 
-  return { message: 'Logged out successfully' };
+    const tokenHash = hashToken(rawRefreshToken);
+    const token = await refreshTokenRepository.findSessionForLogout(decoded.sub, tokenHash, tx);
+    if (token) await refreshTokenRepository.revokeAllForUser(decoded.sub, tx, token.sessionId);
+  });
+  return result;
 }
 
 /**
@@ -171,7 +169,11 @@ async function logout(rawRefreshToken) {
  * @returns {Promise<{ message: string }>}
  */
 async function logoutAllDevices(userId) {
-  await refreshTokenRepository.revokeAllForUser(userId);
+  await prisma.$transaction(async (tx) => {
+    if (await refreshTokenRepository.lockActiveUser(userId, tx)) {
+      await refreshTokenRepository.revokeAllForUser(userId, tx);
+    }
+  });
   logger.info({ userId }, 'All refresh tokens revoked for user');
 
   return { message: 'Logged out of all devices successfully' };
@@ -182,16 +184,17 @@ async function logoutAllDevices(userId) {
  * @param {string} userId
  * @returns {Promise<{ accessToken: string, refreshToken: string, expiresIn: number }>}
  */
-async function issueTokenPair(userId, client = prisma, requestId) {
-  const accessToken = generateAccessToken(userId);
+async function issueTokenPair(userId, client, requestId, sessionId = randomUUID()) {
+  const accessToken = generateAccessToken(userId, sessionId);
   const refreshToken = generateRefreshToken(userId);
   const tokenHash = hashToken(refreshToken);
-  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+  const expiresAt = refreshTokenExpiresAt(refreshToken);
 
   // Persist refresh token hash in DB
   const insertStarted = Date.now();
   await refreshTokenRepository.create({
     userId,
+    sessionId,
     tokenHash,
     expiresAt,
   }, client).finally(() => {

@@ -1,5 +1,7 @@
 'use strict';
 
+const { describeTrace } = require('../solverWork');
+
 const {
   buildExplanation,
   buildFinalAnswer,
@@ -8,6 +10,7 @@ const {
   buildNewtonCotesRows,
   buildResult,
   compileIntegrand,
+  resolveGrid,
   round,
 } = require('./integration.utils');
 
@@ -21,16 +24,20 @@ function solveSimpsonThreeEighth(params) {
     includeExplanation,
     includeGraphData,
   } = params;
-  const { compiled, evaluate } = compileIntegrand(params.equation);
-  const h = (upperBound - lowerBound) / subintervals;
+  const h = resolveGrid(lowerBound, upperBound, subintervals, 3);
+  const { compiled, evaluate } = compileIntegrand(params);
   const { iterations, weightedSum } = buildNewtonCotesRows(
     evaluate,
     lowerBound,
+    upperBound,
     h,
     subintervals,
     getSimpsonThreeEighthCoefficient
   );
   const integral = ((3 * h) / 8) * weightedSum;
+
+  const warnings = [];
+  describeTrace(warnings, iterations.length, subintervals + 1);
 
   return buildResult({
     method: "Simpson's 3/8 Rule",
@@ -43,7 +50,7 @@ function solveSimpsonThreeEighth(params) {
       `Multiply the weighted sum by 3h / 8, where h = ${round(h)}.`,
     ]) : null,
     graphData: includeGraphData ? buildGraphData(compiled, lowerBound, upperBound) : [],
-    warnings: [],
+    warnings,
     start,
   });
 }

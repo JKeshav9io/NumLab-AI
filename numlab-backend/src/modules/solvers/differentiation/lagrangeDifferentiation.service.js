@@ -51,23 +51,15 @@ function solveLagrangeDifferentiation(params) {
 function computeBasisDerivative(points, index, x) {
   const xi = points[index].x;
   let derivative = 0;
+  let basis = 1;
 
-  for (let m = 0; m < points.length; m++) {
-    if (m === index) {
-      continue;
-    }
-
-    let product = 1 / (xi - points[m].x);
-
-    for (let j = 0; j < points.length; j++) {
-      if (j === index || j === m) {
-        continue;
-      }
-
-      product *= (x - points[j].x) / (xi - points[j].x);
-    }
-
-    derivative += product;
+  // (P * f)' = P' * f + P * f'. This also works when x is a data node.
+  for (let column = 0; column < points.length; column++) {
+    if (column === index) continue;
+    const denominator = xi - points[column].x;
+    const factor = (x - points[column].x) / denominator;
+    derivative = derivative * factor + basis / denominator;
+    basis *= factor;
   }
 
   return derivative;
