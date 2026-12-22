@@ -120,7 +120,11 @@ class CurveGraphData extends SolverGraphData {
   const CurveGraphData({
     required this.points,
     this.label,
+    this.segments = const [],
   });
+
+  /// Disjoint valid runs, preserving explicit gaps in backend samples.
+  final List<List<CoordinatePoint>> segments;
 
   /// The series of coordinate points forming the curve.
   final List<CoordinatePoint> points;
@@ -165,7 +169,7 @@ class CurveGraphData extends SolverGraphData {
   }
 
   @override
-  List<Object?> get props => [points, label];
+  List<Object?> get props => [points, label, segments];
 }
 
 /// Domain graph data entity representing multi-series interpolation data

@@ -7,6 +7,7 @@ const {
   validateRefreshRequest,
 } = require('./auth.validator');
 const { sendSuccess } = require('../../common/utils');
+const { checkLoginQuota } = require('../../common/middleware/rateLimiter');
 
 /**
  * Handles user registration.
@@ -25,6 +26,7 @@ async function register(req, res) {
  */
 async function login(req, res) {
   const validated = validateLoginRequest(req.body);
+  checkLoginQuota(req, validated.email);
   const result = await authService.login(validated.email, validated.password);
 
   return sendSuccess(res, result, req.id, 200);

@@ -8,12 +8,14 @@ class DynamicBooleanField extends StatelessWidget {
     required this.config,
     required this.value,
     required this.onChanged,
+    this.enabled = true,
     super.key,
   });
 
   final SolverInputFieldConfig config;
   final bool value;
   final ValueChanged<bool> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +32,7 @@ class DynamicBooleanField extends StatelessWidget {
               )
             : null,
         value: value,
-        onChanged: onChanged,
+        onChanged: enabled ? onChanged : null,
       ),
     );
   }

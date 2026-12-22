@@ -5,14 +5,13 @@ const {
   buildExplanation,
   buildResult,
   cloneMatrix,
+  latexNumber,
   cloneVector,
-  residualVector,
+  verifySolution,
   round,
   roundMatrix,
   roundVector,
 } = require('./linearAlgebra.utils');
-
-const PIVOT_NEAR_ZERO_THRESHOLD = 1e-12;
 
 function solveGaussElimination(params) {
   const start = Date.now();
@@ -28,13 +27,16 @@ function solveGaussElimination(params) {
   const a = cloneMatrix(matrix);
   const b = cloneVector(constants);
   const n = a.length;
+  const pivotThreshold = Number.EPSILON * n * Math.max(...matrix.flat().map(Math.abs));
   const iterations = [];
   const warnings = [];
+  const fullSnapshots = n <= 8;
+  if (!fullSnapshots) warnings.push('Matrix snapshots show row swaps and the end of each pivot stage.');
 
   for (let pivotIndex = 0; pivotIndex < n - 1; pivotIndex++) {
     const maxRow = findPivotRow(a, pivotIndex);
 
-    if (Math.abs(a[maxRow][pivotIndex]) < PIVOT_NEAR_ZERO_THRESHOLD) {
+    if (Math.abs(a[maxRow][pivotIndex]) <= pivotThreshold) {
       throw new AppError(
         'Matrix is singular or nearly singular',
         400,
@@ -62,9 +64,9 @@ function solveGaussElimination(params) {
       const factor = a[row][pivotIndex] / a[pivotIndex][pivotIndex];
 
       for (let col = pivotIndex; col < n; col++) {
-        a[row][col] -= factor * a[pivotIndex][col];
+        a[row][col] = round(a[row][col] - factor * a[pivotIndex][col]);
       }
-      b[row] -= factor * b[pivotIndex];
+      b[row] = round(b[row] - factor * b[pivotIndex]);
 
       iterations.push({
         step: iterations.length + 1,
@@ -74,13 +76,13 @@ function solveGaussElimination(params) {
         factor: round(factor),
         formulaTemplate: 'R_target = R_target - factor * R_pivot',
         substitution: `R${row + 1} = R${row + 1} - (${round(factor)}) * R${pivotIndex + 1}`,
-        matrix: roundMatrix(a),
-        constants: roundVector(b),
+        rowOperation: `R_{${row + 1}} \\leftarrow R_{${row + 1}} - (${latexNumber(factor)}) R_{${pivotIndex + 1}}`,
+        ...(fullSnapshots || row === n - 1 ? { matrix: roundMatrix(a), constants: roundVector(b) } : {}),
       });
     }
   }
 
-  if (Math.abs(a[n - 1][n - 1]) < PIVOT_NEAR_ZERO_THRESHOLD) {
+  if (Math.abs(a[n - 1][n - 1]) <= pivotThreshold) {
     throw new AppError(
       'Matrix is singular or nearly singular',
       400,
@@ -89,22 +91,27 @@ function solveGaussElimination(params) {
     );
   }
 
-  const solution = backSubstitute(a, b);
+  const solution = backSubstitute(a, b, iterations);
+  const verification = verifySolution(matrix, constants, solution);
+  const accurate = Number.isFinite(verification.scaledResidualNorm) && verification.scaledResidualNorm <= 1e-10;
+  if (!accurate) warnings.push('Solution verification failed: the residual is too large or non-finite');
+  const reason = accurate ? 'Back substitution completed' : 'Solution verification failed';
 
   return buildResult({
     method: 'Gauss Elimination',
-    status: 'converged',
+    status: accurate ? 'converged' : 'failed',
     input,
     iterations,
     finalAnswer: {
       solution: roundVector(solution),
-      residuals: residualVector(matrix, constants, solution),
+      residuals: verification.residuals,
       variables: buildVariableMap(solution),
-      converged: true,
-      reason: 'Back substitution completed',
+      verification,
+      converged: accurate,
+      reason,
     },
     explanation: includeExplanation
-      ? buildExplanation('Gauss Elimination', 'converged', iterations.length, 'Back substitution completed', [
+      ? buildExplanation('Gauss Elimination', accurate ? 'converged' : 'failed', iterations.length, reason, [
         'Use partial pivoting to choose a stable pivot row.',
         'Eliminate entries below each pivot to form an upper triangular system.',
         'Apply back substitution to compute each variable from bottom to top.',
@@ -127,7 +134,7 @@ function findPivotRow(matrix, pivotIndex) {
   return maxRow;
 }
 
-function backSubstitute(matrix, constants) {
+function backSubstitute(matrix, constants, iterations) {
   const n = matrix.length;
   const solution = Array(n).fill(0);
 
@@ -138,7 +145,13 @@ function backSubstitute(matrix, constants) {
       sum -= matrix[row][col] * solution[col];
     }
 
-    solution[row] = sum / matrix[row][row];
+    solution[row] = round(sum / matrix[row][row]);
+    iterations.push({
+      step: iterations.length + 1, phase: 'back-substitution', variable: row + 1,
+      value: solution[row], numerator: sum, pivot: matrix[row][row],
+      substitution: `x${row + 1} = ${sum} / ${matrix[row][row]} = ${solution[row]}`,
+      equation: `x_{${row + 1}} = \\frac{${latexNumber(sum)}}{${latexNumber(matrix[row][row])}} = ${latexNumber(solution[row])}`,
+    });
   }
 
   return solution;

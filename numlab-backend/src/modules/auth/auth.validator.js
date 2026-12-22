@@ -2,6 +2,7 @@
 
 const Joi = require('joi');
 const { validate } = require('../../common/validators');
+const { isSupportedPassword, MAX_PASSWORD_BYTES } = require('./password');
 
 // Modern NIST SP 800-63B Security Guidance:
 // 1. Minimum 8 characters provides essential entropy against brute-force attacks.
@@ -16,19 +17,19 @@ const registerSchema = Joi.object({
       'string.empty': 'Email is required',
       'any.required': 'Email is required',
     }),
-  password: Joi.string().min(8).max(128).pattern(/^(?=.*[0-9])/)
+  password: Joi.string().min(8).pattern(/^(?=.*[0-9])/)
+    .custom((value, helpers) => isSupportedPassword(value) ? value : helpers.error('password.bytes'))
     .required()
     .messages({
       'string.min': 'Password must be at least 8 characters long',
-      'string.max': 'Password cannot exceed 128 characters',
+      'password.bytes': `Password cannot exceed ${MAX_PASSWORD_BYTES} UTF-8 bytes`,
       'string.pattern.base': 'Password must contain at least one number',
       'string.empty': 'Password is required',
       'any.required': 'Password is required',
     }),
 });
 
-// For login, we only check presence and type.
-// We NEVER validate password strength rules on login to prevent leaking policy rules to attackers.
+// Login keeps its generic credentials error for unsupported passwords.
 const loginSchema = Joi.object({
   email: Joi.string().trim().lowercase().required()
     .messages({

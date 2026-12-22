@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:numlab_frontend/core/theme/app_colors.dart';
 import 'package:numlab_frontend/core/theme/app_spacing.dart';
 import 'package:numlab_frontend/core/theme/app_typography.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/result/result_number_formatter.dart';
 
 /// Reusable generic view for displaying the `finalAnswer` payload across all 27 solvers.
 class SolverFinalAnswerView extends StatelessWidget {
@@ -12,77 +13,11 @@ class SolverFinalAnswerView extends StatelessWidget {
 
   final Map<String, dynamic> finalAnswer;
 
-  static String formatValue(dynamic value) {
-    if (value == null) return 'null';
-    if (value is bool) return value ? 'True' : 'False';
-    if (value is num) {
-      // Avoid excessive trailing zeros for integers represented as num
-      if (value == value.roundToDouble() && !value.isInfinite && !value.isNaN) {
-        return value.toInt().toString();
-      }
-      return value.toString();
-    }
-    if (value is List) {
-      if (value.isEmpty) return '[]';
-      // 2D Matrix
-      if (value.first is List) {
-        return value
-            .map((row) {
-              if (row is List) {
-                return '[ ${row.map(formatValue).join(', ')} ]';
-              }
-              return formatValue(row);
-            })
-            .join('\n');
-      }
-      // List of Point Maps
-      if (value.first is Map) {
-        return value
-            .map((pt) {
-              if (pt is Map) {
-                final x = pt['x'];
-                final y = pt['y'];
-                if (x != null && y != null) {
-                  return '(${formatValue(x)}, ${formatValue(y)})';
-                }
-              }
-              return pt.toString();
-            })
-            .join(', ');
-      }
-      // 1D Vector
-      return '[ ${value.map(formatValue).join(', ')} ]';
-    }
-    if (value is Map) {
-      if (value.isEmpty) return '{}';
-      return value.entries
-          .map((e) => '${e.key}: ${formatValue(e.value)}')
-          .join(', ');
-    }
-    return value.toString();
-  }
+  static String formatValue(dynamic value) =>
+      ResultNumberFormatter.format(value);
 
-  static String formatKeyLabel(String key) {
-    // Convert camelCase or snake_case to Title Case (e.g. interpolatedValue -> Interpolated Value)
-    final buffer = StringBuffer();
-    for (var i = 0; i < key.length; i++) {
-      final char = key[i];
-      if (i > 0 &&
-          char.toUpperCase() == char &&
-          char.toLowerCase() != char &&
-          key[i - 1] != '_') {
-        buffer.write(' ');
-      }
-      if (char == '_') {
-        buffer.write(' ');
-      } else {
-        buffer.write(char);
-      }
-    }
-    final title = buffer.toString().trim();
-    if (title.isEmpty) return key;
-    return title[0].toUpperCase() + title.substring(1);
-  }
+  static String formatKeyLabel(String key) =>
+      ResultNumberFormatter.formatKeyLabel(key);
 
   @override
   Widget build(BuildContext context) {

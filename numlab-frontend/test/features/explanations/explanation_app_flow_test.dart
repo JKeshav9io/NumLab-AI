@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,8 @@ import 'package:numlab_frontend/core/router/app_router.dart';
 import 'package:numlab_frontend/core/storage/secure_storage_service.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/injection_container.dart';
+
+import '../../support/workspace_test_support.dart';
 
 class FlowStorage implements SecureStorageService {
   String? access;
@@ -51,12 +55,13 @@ class FlowTransport {
     'createdAt': '2026-10-27T00:00:00.000Z',
   };
 
-  List<RequestOptions> get explanations =>
-      requests.where((r) => r.path == ApiConstants.explainPath).toList();
+  List<RequestOptions> get explanations => requests
+      .where((r) => r.path == '${ApiConstants.explainPath}/stream')
+      .toList();
 
   void handle(RequestOptions options, RequestInterceptorHandler handler) {
     requests.add(options);
-    if (options.path == ApiConstants.explainPath) {
+    if (options.path == '${ApiConstants.explainPath}/stream') {
       pending.add((options: options, handler: handler));
       return;
     }
@@ -116,11 +121,25 @@ class FlowTransport {
 
   void raw(Object? body) {
     final request = pending.removeAt(0);
+    final data = body is Map ? body['data'] : null;
+    final valid = data is Map<String, dynamic> && data['explanation'] is String;
+    final stream = valid
+        ? 'event: delta\ndata: ${jsonEncode({'text': data['explanation']})}\n\nevent: complete\ndata: ${jsonEncode(data)}\n\n'
+        : 'event: complete\ndata: ${jsonEncode(data ?? body)}\n\n';
     request.handler.resolve(
-      Response<dynamic>(
+      Response<ResponseBody>(
         requestOptions: request.options,
         statusCode: 200,
-        data: body,
+        headers: Headers.fromMap({
+          'content-type': ['text/event-stream'],
+        }),
+        data: ResponseBody.fromString(
+          stream,
+          200,
+          headers: {
+            'content-type': ['text/event-stream'],
+          },
+        ),
       ),
       true,
     );
@@ -193,8 +212,14 @@ void main() {
   }
 
   Future<void> tap(WidgetTester tester, String key) async {
+    if (key == 'explain_with_ai_button') {
+      await selectWorkspaceView(tester, 'AI');
+    } else if (key == 'solver_reset_button') {
+      await selectWorkspaceView(tester, 'Input');
+    }
     final finder = find.byKey(Key(key));
     await tester.ensureVisible(finder);
+    await tester.pump();
     await tester.tap(finder);
     await flush(tester);
   }
@@ -202,6 +227,7 @@ void main() {
   Future<void> solve(WidgetTester tester) async {
     sl<AppRouter>().router.go(AppRoutes.workspace('root-finding', 'bisection'));
     await tester.pumpAndSettle();
+    await selectWorkspaceView(tester, 'Input');
     for (final entry in {
       'equation': 'x^2 - 4',
       'lowerBound': '0',
@@ -248,7 +274,8 @@ void main() {
     (tester) async {
       await boot(tester);
       expect(find.byKey(const Key('home_screen')), findsOneWidget);
-      await tap(tester, 'category_tile_root-finding');
+      await tap(tester, 'home_explore_button');
+      await tap(tester, 'discovery_method_bisection');
       expect(find.byKey(const Key('solver_workspace_screen')), findsOneWidget);
       await solve(tester);
       await tap(tester, 'explain_with_ai_button');
@@ -277,14 +304,16 @@ void main() {
       transport.succeed();
       await tester.pumpAndSettle();
       expect(find.text('A verified explanation.'), findsOneWidget);
-      expect(find.text('Fresh'), findsOneWidget);
+      expect(find.text('Fresh'), findsNothing);
+      expect(find.byKey(const Key('explanation_success_view')), findsOneWidget);
       await tap(tester, 'solver_reset_button');
       expect(find.byKey(const Key('explanation_fresh_chip')), findsNothing);
       await solve(tester);
       await tap(tester, 'explain_with_ai_button');
       transport.succeed(cached: true);
       await tester.pumpAndSettle();
-      expect(find.text('Cached'), findsOneWidget);
+      expect(find.text('Cached'), findsNothing);
+      expect(find.byKey(const Key('explanation_success_view')), findsOneWidget);
       expect(transport.explanations, hasLength(2));
     },
   );
@@ -338,7 +367,7 @@ void main() {
       }
       if (error.startsWith('malformed')) {
         expect(
-          find.textContaining('Malformed AI explanation response'),
+          find.textContaining('explanation was interrupted'),
           findsOneWidget,
         );
       }
@@ -369,8 +398,11 @@ void main() {
       expect(find.text('Stale result'), findsNothing);
       await solve(tester);
       await tap(tester, 'explain_with_ai_button');
-      await tester.tap(find.byIcon(Icons.arrow_back).first);
-      await flush(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('solver_form_screen')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('home_screen')), findsOneWidget);
       await solve(tester);
       await tap(tester, 'explain_with_ai_button');

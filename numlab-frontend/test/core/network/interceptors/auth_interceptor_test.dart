@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,19 @@ import 'package:numlab_frontend/core/constants/api_constants.dart';
 import 'package:numlab_frontend/core/network/dio_client.dart';
 import 'package:numlab_frontend/core/network/interceptors/auth_interceptor.dart';
 import 'package:numlab_frontend/core/storage/secure_storage_service.dart';
+import 'package:numlab_frontend/features/auth/data/models/token_model.dart';
+
+String jwtWithSubject(String subject, {String? session}) {
+  final payload = base64Url.encode(
+    utf8.encode(
+      jsonEncode({
+        'sub': subject,
+        'sid': ?session,
+      }),
+    ),
+  );
+  return 'header.$payload.signature';
+}
 
 class MockSecureStorageService implements SecureStorageService {
   String? accessToken;
@@ -544,8 +558,9 @@ void main() {
           final handler = TestErrorHandler();
           await interceptor.onError(expiredError, handler);
 
-          expect(handler.nextError, expiredError);
+          expect(handler.nextError?.type, DioExceptionType.connectionTimeout);
           expect(handler.resolvedResponse, isNull);
+          expect(mockStorage.refreshToken, 'valid_refresh_jwt');
         },
       );
 
@@ -574,13 +589,68 @@ void main() {
 
           expect(handler.nextError, refreshEndpointError);
           expect(mockStorage.accessToken, isNull);
-          expect(mockStorage.refreshToken, isNull);
-          expect(sessionRevokedCalled, isTrue);
+          expect(mockStorage.refreshToken, 'bad_token');
+          expect(sessionRevokedCalled, isFalse);
         },
       );
     });
 
     group('Concurrent Expired Requests & Queueing', () {
+      test(
+        'a late request cannot use another account’s token from storage',
+        () async {
+          mockStorage.accessToken = jwtWithSubject(
+            'alice',
+            session: 'session-a',
+          );
+          final request = RequestOptions(path: '/users/me/history');
+          await interceptor.onRequest(request, TestRequestHandler());
+          mockStorage.accessToken = jwtWithSubject('bob', session: 'session-b');
+          final error = DioException(
+            requestOptions: request,
+            response: Response<dynamic>(
+              requestOptions: request,
+              statusCode: 401,
+              data: {
+                'error': {'code': 'TOKEN_EXPIRED'},
+              },
+            ),
+          );
+          final handler = TestErrorHandler();
+          await interceptor.onError(error, handler);
+          expect(handler.nextError, same(error));
+          expect(handler.resolvedResponse, isNull);
+          expect(mockStorage.clearTokensCallCount, 0);
+        },
+      );
+
+      test(
+        'mismatched legacy token keys cannot rotate another account',
+        () async {
+          mockStorage
+            ..accessToken = jwtWithSubject('alice')
+            ..refreshToken = jwtWithSubject('bob');
+          final request = RequestOptions(path: '/users/me/history');
+          await interceptor.onRequest(request, TestRequestHandler());
+          final error = DioException(
+            requestOptions: request,
+            response: Response<dynamic>(
+              requestOptions: request,
+              statusCode: 401,
+              data: {
+                'error': {'code': 'TOKEN_EXPIRED'},
+              },
+            ),
+          );
+          final handler = TestErrorHandler();
+          await interceptor.onError(error, handler);
+          expect(handler.nextError, same(error));
+          expect(mockStorage.clearTokensCallCount, 1);
+          expect(mockStorage.saveTokensCallCount, 0);
+          expect(sessionRevokedCalled, isTrue);
+        },
+      );
+
       test(
         'three expired requests revoke once and a new login resets the guard',
         () async {
@@ -784,12 +854,10 @@ void main() {
       );
 
       test(
-        'sequential queued request whose token was already rotated retries immediately without refresh',
+        'a late request in the same session uses its rotated token',
         () async {
-          // Emulate QueuedInterceptor behavior where error 1 completed refresh,
-          // so storage now has new token, but error 2 was sent with old token.
           mockStorage
-            ..accessToken = 'already_rotated_access_jwt'
+            ..accessToken = 'old_stale_access_jwt'
             ..refreshToken = 'already_rotated_refresh_jwt';
 
           var refreshCallCount = 0;
@@ -841,6 +909,11 @@ void main() {
             ),
           );
 
+          await interceptor.onRequest(
+            errorWithOldToken.requestOptions,
+            TestRequestHandler(),
+          );
+          mockStorage.accessToken = 'already_rotated_access_jwt';
           final handler = TestErrorHandler();
           await interceptor.onError(errorWithOldToken, handler);
 
@@ -848,6 +921,74 @@ void main() {
           expect(refreshCallCount, 0);
           expect(retried, isTrue);
           expect(handler.resolvedResponse?.statusCode, 200);
+        },
+      );
+
+      test('an old request is never retried after a new sign-in', () async {
+        mockStorage.accessToken = 'first-account';
+        final request = RequestOptions(path: '/users/me/history');
+        await interceptor.onRequest(request, TestRequestHandler());
+        interceptor.resetSession();
+        mockStorage.accessToken = 'second-account';
+        final error = DioException(
+          requestOptions: request,
+          response: Response<dynamic>(
+            requestOptions: request,
+            statusCode: 401,
+            data: {
+              'error': {'code': 'TOKEN_EXPIRED'},
+            },
+          ),
+        );
+        final handler = TestErrorHandler();
+        await interceptor.onError(error, handler);
+        expect(handler.nextError, same(error));
+        expect(mockStorage.accessToken, 'second-account');
+      });
+
+      test(
+        'a refresh response arriving after logout cannot restore credentials',
+        () async {
+          mockStorage
+            ..accessToken = 'expired'
+            ..refreshToken = 'refresh';
+          final started = Completer<void>();
+          final pending = Completer<TokenModel>();
+          final racingInterceptor = AuthInterceptor(
+            secureStorageService: mockStorage,
+            refreshHandler: (_) {
+              started.complete();
+              return pending.future;
+            },
+          );
+          final request = RequestOptions(path: '/users/me');
+          await racingInterceptor.onRequest(request, TestRequestHandler());
+          final handler = TestErrorHandler();
+          final error = DioException(
+            requestOptions: request,
+            response: Response<dynamic>(
+              requestOptions: request,
+              statusCode: 401,
+              data: {
+                'error': {'code': 'TOKEN_EXPIRED'},
+              },
+            ),
+          );
+          final attempt = racingInterceptor.onError(error, handler);
+          await started.future;
+          racingInterceptor.invalidateSession();
+          await mockStorage.clearTokens();
+          pending.complete(
+            const TokenModel(
+              accessToken: 'rotated',
+              refreshToken: 'rotated-refresh',
+              expiresIn: 900,
+            ),
+          );
+          await attempt;
+          expect(handler.nextError, same(error));
+          expect(mockStorage.saveTokensCallCount, 0);
+          expect(mockStorage.refreshToken, isNull);
         },
       );
     });

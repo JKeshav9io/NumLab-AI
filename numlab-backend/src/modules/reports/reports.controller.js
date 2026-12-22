@@ -1,43 +1,47 @@
 'use strict';
 
-const asyncHandler = require('../../common/utils/asyncHandler');
+const { pipeline } = require('node:stream/promises');
 const { AppError, errorCodes } = require('../../common/errors');
+const { abortOnDisconnect } = require('../../common/utils/cancellation');
+const logger = require('../../config/logger');
 const solverRunRepository = require('../../db/repositories/solverRunRepository');
 const reportService = require('./report.service');
 const { validateReportParam } = require('./reports.validator');
 
-/**
- * Controller to generate and download a PDF lab report for a solver run.
- * Route: POST /api/v1/reports/:runId
- */
-const generateReport = asyncHandler(async (req, res) => {
-  // 1. Validate route params
+const REPORT_DELIVERY_TIMEOUT_MS = 30_000;
+
+async function generateReport(req, res) {
   const { runId } = validateReportParam(req.params);
+  const { signal, dispose } = abortOnDisconnect(res);
+  try {
+    const run = await solverRunRepository.findOwnedReportRun(runId, req.user.id);
+    if (signal.aborted) return;
+    if (!run) throw new AppError('Solver run not found', 404, errorCodes.NOT_FOUND);
 
-  // 2. Fetch solver run with associated AI explanations
-  const run = await solverRunRepository.findById(runId);
+    const pdf = reportService.createSolverReportStream(run);
+    const method = String(run.method || 'solver-run').slice(0, 60).replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    const date = new Date().toISOString().slice(0, 10);
+    const filename = `numlab-report-${method}-${run.id.slice(0, 8)}-${date}.pdf`;
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    });
 
-  // 3. Ownership check: Run must exist and belong to the authenticated user.
-  // Return generic 404 NOT_FOUND to prevent ID enumeration across users.
-  if (!run || run.userId !== req.user.id) {
-    throw new AppError('Solver run not found', 404, errorCodes.NOT_FOUND);
+    const timeout = AbortSignal.timeout(REPORT_DELIVERY_TIMEOUT_MS);
+    try {
+      // Await delivery so a slow client retains its report concurrency slot.
+      await pipeline(pdf, reportService.limitReportBytes(), res, {
+        signal: AbortSignal.any([signal, timeout]),
+      });
+    } catch (error) {
+      if (!signal.aborted || timeout.aborted || error.code !== 'ABORT_ERR') {
+        logger.warn({ code: error.code, requestId: req.id }, 'PDF delivery interrupted');
+      }
+      // Pipeline destroys damaged or cancelled streams. Never append JSON to a PDF.
+    }
+  } finally {
+    dispose();
   }
+}
 
-  // 4. Generate PDF report buffer
-  const pdfBuffer = await reportService.generateSolverReportBuffer(run);
-
-  // 5. Prepare download headers
-  const sanitizedMethod = (run.method || 'solver-run').replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
-  const dateStr = new Date().toISOString().split('T')[0];
-  const filename = `numlab-report-${sanitizedMethod}-${runId.slice(0, 8)}-${dateStr}.pdf`;
-
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.setHeader('Content-Length', pdfBuffer.length);
-
-  return res.end(pdfBuffer);
-});
-
-module.exports = {
-  generateReport,
-};
+module.exports = { generateReport };

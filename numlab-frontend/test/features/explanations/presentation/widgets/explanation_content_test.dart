@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:numlab_frontend/features/explanations/presentation/widgets/explanation_content.dart';
+import 'package:numlab_frontend/shared/widgets/math/math_expression.dart';
 
 Iterable<TextSpan> spans(TextSpan span) sync* {
   yield span;
@@ -21,10 +22,12 @@ void main() {
       ),
     );
     final text = tester.widget<Text>(
-      find.descendant(
-        of: find.byType(ExplanationContent),
-        matching: find.byType(Text),
-      ),
+      find
+          .descendant(
+            of: find.byType(ExplanationContent),
+            matching: find.byType(Text),
+          )
+          .first,
     );
     return text.textSpan! as TextSpan;
   }
@@ -99,6 +102,15 @@ void main() {
     expect(result.toPlainText(), endsWith('\n\nLast paragraph.'));
   });
 
+  testWidgets('renders unknown decoded math placeholders safely', (tester) async {
+    final result = await render(
+      tester,
+      'Before &#57344;math999&#57345; after.',
+    );
+    expect(result.toPlainText(), 'Before Equation unavailable. after.');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('renders fenced code literally', (tester) async {
     final result = await render(
       tester,
@@ -133,7 +145,9 @@ void main() {
       final result = await render(tester, content);
       expect(
         result.toPlainText(),
-        contains(content.startsWith('~~~') ? 'unfinished code' : content),
+        content.startsWith(r'\(') || content.startsWith(r'$')
+            ? isNot(contains(content))
+            : contains(content.startsWith('~~~') ? 'unfinished code' : content),
       );
       expect(tester.takeException(), isNull);
     });
@@ -145,12 +159,18 @@ void main() {
     r'$$\sum_{i=1}^n x_i$$',
     '\\[\n# literal math line\nx_1 * y < 2\n\\]',
   ]) {
-    testWidgets('preserves delimited mathematics verbatim: $math', (
-      tester,
-    ) async {
-      final result = await render(tester, '**Result:** $math');
-      expect(result.toPlainText(), 'Result: $math');
-    });
+    testWidgets(
+      'typesets delimited mathematics without exposing source: $math',
+      (
+        tester,
+      ) async {
+        final result = await render(tester, '**Result:** $math');
+        expect(result.toPlainText(), startsWith('Result: '));
+        expect(result.toPlainText(), isNot(contains(math)));
+        expect(find.byType(MathExpression), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   testWidgets('HTML and embedded content stay inert text', (tester) async {
@@ -176,7 +196,8 @@ void main() {
         '\uE000math0\uE001 '
         r'$x_1*y$';
     final result = await render(tester, input);
-    expect(result.toPlainText(), input);
+    expect(result.toPlainText(), startsWith('\uE000math0\uE001 '));
+    expect(find.byType(MathExpression), findsOneWidget);
   });
 
   testWidgets('long paragraphs and code wrap at 320px with accessible text', (

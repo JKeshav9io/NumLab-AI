@@ -3,6 +3,16 @@
 const Joi = require('joi');
 const { AppError, errorCodes } = require('../../common/errors');
 const { validate } = require('../../common/validators');
+const { MAX_EXPRESSION_LENGTH } = require('../../common/utils/mathParser');
+const { isWholeStepMultiple, resolveSteps } = require('./ode/ode.utils');
+const {
+  MAX_MATRIX_ORDER,
+  MAX_ODE_STEPS,
+  MAX_ROOT_ITERATIONS,
+  MAX_SUBINTERVALS,
+  MAX_LINEAR_ITERATIONS,
+  validateLinearWork,
+} = require('./solverWork');
 const {
   CENTRAL_DIFFERENCE_VARIANTS,
   EQUAL_SPACING_TOLERANCE,
@@ -10,16 +20,15 @@ const {
   MAX_INTERPOLATION_POINTS,
 } = require('./interpolation/interpolation.constants');
 
-const ODE_STEP_MULTIPLE_TOLERANCE = 1e-10;
 const DIFFERENTIATION_POINT_TOLERANCE = 1e-10;
 const FUNCTION_FINITE_DIFFERENCE_VARIANTS = ['forward', 'backward', 'central'];
 
 const bisectionSchema = Joi.object({
-  equation: Joi.string().trim().max(500).required(),
+  equation: Joi.string().trim().max(MAX_EXPRESSION_LENGTH).required(),
   lowerBound: Joi.number().required(),
   upperBound: Joi.number().required(),
   tolerance: Joi.number().positive().max(1).default(0.0001),
-  maxIterations: Joi.number().integer().min(1).max(1000).default(100),
+  maxIterations: Joi.number().integer().min(1).max(MAX_ROOT_ITERATIONS).default(100),
   includeExplanation: Joi.boolean().default(true),
   includeGraphData: Joi.boolean().default(true),
 }).custom((value, helpers) => {
@@ -33,21 +42,21 @@ const bisectionSchema = Joi.object({
 });
 
 const newtonRaphsonSchema = Joi.object({
-  equation: Joi.string().trim().max(500).required(),
-  derivativeEquation: Joi.string().trim().max(500).optional(),
+  equation: Joi.string().trim().max(MAX_EXPRESSION_LENGTH).required(),
+  derivativeEquation: Joi.string().trim().max(MAX_EXPRESSION_LENGTH).optional(),
   initialGuess: Joi.number().required(),
   tolerance: Joi.number().positive().max(1).default(0.0001),
-  maxIterations: Joi.number().integer().min(1).max(1000).default(100),
+  maxIterations: Joi.number().integer().min(1).max(MAX_ROOT_ITERATIONS).default(100),
   includeExplanation: Joi.boolean().default(true),
   includeGraphData: Joi.boolean().default(true),
 });
 
 const secantSchema = Joi.object({
-  equation: Joi.string().trim().max(500).required(),
+  equation: Joi.string().trim().max(MAX_EXPRESSION_LENGTH).required(),
   firstGuess: Joi.number().required(),
   secondGuess: Joi.number().required(),
   tolerance: Joi.number().positive().max(1).default(0.0001),
-  maxIterations: Joi.number().integer().min(1).max(1000).default(100),
+  maxIterations: Joi.number().integer().min(1).max(MAX_ROOT_ITERATIONS).default(100),
   includeExplanation: Joi.boolean().default(true),
   includeGraphData: Joi.boolean().default(true),
 }).custom((value, helpers) => {
@@ -63,13 +72,15 @@ const secantSchema = Joi.object({
 const regulaFalsiSchema = bisectionSchema;
 
 const matrixSchema = Joi.array()
-  .items(Joi.array().items(Joi.number().required()).min(1).required())
+  .items(Joi.array().items(Joi.number().required()).min(1).max(MAX_MATRIX_ORDER).required())
   .min(1)
+  .max(MAX_MATRIX_ORDER)
   .required();
 
 const constantsSchema = Joi.array()
   .items(Joi.number().required())
   .min(1)
+  .max(MAX_MATRIX_ORDER)
   .required();
 
 const gaussEliminationSchema = Joi.object({
@@ -81,9 +92,9 @@ const gaussEliminationSchema = Joi.object({
 const iterativeLinearSchema = Joi.object({
   matrix: matrixSchema,
   constants: constantsSchema,
-  initialGuess: Joi.array().items(Joi.number().required()).min(1).optional(),
+  initialGuess: Joi.array().items(Joi.number().required()).min(1).max(MAX_MATRIX_ORDER).optional(),
   tolerance: Joi.number().positive().max(1).default(0.0001),
-  maxIterations: Joi.number().integer().min(1).max(10000).default(100),
+  maxIterations: Joi.number().integer().min(1).max(MAX_LINEAR_ITERATIONS).default(100),
   includeExplanation: Joi.boolean().default(true),
 });
 
@@ -104,18 +115,18 @@ const centralDifferenceSchema = interpolationSchema.keys({
 });
 
 const odeSchema = Joi.object({
-  equation: Joi.string().trim().max(500).required(),
+  equation: Joi.string().trim().max(MAX_EXPRESSION_LENGTH).required(),
   x0: Joi.number().required(),
   y0: Joi.number().required(),
   h: Joi.number().positive().required(),
   xn: Joi.number().optional(),
-  steps: Joi.number().integer().min(1).max(10000).optional(),
+  steps: Joi.number().integer().min(1).max(MAX_ODE_STEPS).optional(),
   includeExplanation: Joi.boolean().default(true),
   includeGraphData: Joi.boolean().default(true),
 });
 
 const integrationBaseSchema = Joi.object({
-  equation: Joi.string().trim().max(500).required(),
+  equation: Joi.string().trim().max(MAX_EXPRESSION_LENGTH).required(),
   lowerBound: Joi.number().required(),
   upperBound: Joi.number().required(),
   exactValue: Joi.number().optional(),
@@ -132,11 +143,11 @@ const integrationBaseSchema = Joi.object({
 });
 
 const trapezoidalSchema = integrationBaseSchema.keys({
-  subintervals: Joi.number().integer().min(1).max(10000).required(),
+  subintervals: Joi.number().integer().min(1).max(MAX_SUBINTERVALS).required(),
 });
 
 const simpsonOneThirdSchema = integrationBaseSchema.keys({
-  subintervals: Joi.number().integer().min(2).max(10000).required(),
+  subintervals: Joi.number().integer().min(2).max(MAX_SUBINTERVALS).required(),
 }).custom((value, helpers) => {
   if (value.subintervals % 2 !== 0) {
     return helpers.error('subintervals.even');
@@ -148,7 +159,7 @@ const simpsonOneThirdSchema = integrationBaseSchema.keys({
 });
 
 const simpsonThreeEighthSchema = integrationBaseSchema.keys({
-  subintervals: Joi.number().integer().min(3).max(9999).required(),
+  subintervals: Joi.number().integer().min(3).max(MAX_SUBINTERVALS - (MAX_SUBINTERVALS % 3)).required(),
 }).custom((value, helpers) => {
   if (value.subintervals % 3 !== 0) {
     return helpers.error('subintervals.divisibleByThree');
@@ -177,7 +188,7 @@ const tabularDifferentiationSchema = Joi.object({
 });
 
 const functionFiniteDifferenceSchema = Joi.object({
-  equation: Joi.string().trim().max(500).required(),
+  equation: Joi.string().trim().max(MAX_EXPRESSION_LENGTH).required(),
   targetX: Joi.number().required(),
   h: Joi.number().positive().required(),
   variant: Joi.string().valid(...FUNCTION_FINITE_DIFFERENCE_VARIANTS).default('central'),
@@ -203,15 +214,15 @@ function validateRegulaFalsi(body) {
 }
 
 function validateGaussElimination(body) {
-  return validateLinearSystem(gaussEliminationSchema, body, { requireInitialGuess: false });
+  return validateLinearSystem(gaussEliminationSchema, body);
 }
 
 function validateJacobi(body) {
-  return validateLinearSystem(iterativeLinearSchema, body, { requireInitialGuess: false });
+  return validateLinearSystem(iterativeLinearSchema, body);
 }
 
 function validateGaussSeidel(body) {
-  return validateLinearSystem(iterativeLinearSchema, body, { requireInitialGuess: false });
+  return validateLinearSystem(iterativeLinearSchema, body);
 }
 
 function validateLagrangeInterpolation(body) {
@@ -378,7 +389,10 @@ function validateODE(schema, body, options) {
     });
   }
 
-  const resolvedSteps = hasSteps ? value.steps : Math.round((value.xn - value.x0) / value.h);
+  const resolvedSteps = resolveSteps(value);
+  if (hasXn && resolvedSteps > MAX_ODE_STEPS) {
+    errors.push({ field: 'xn', message: `The interval cannot require more than ${MAX_ODE_STEPS} steps` });
+  }
 
   if (options.minSteps && resolvedSteps < options.minSteps) {
     errors.push({
@@ -399,7 +413,21 @@ function validateODE(schema, body, options) {
   return value;
 }
 
+function checkArrayLimit(values, field, limit) {
+  if (Array.isArray(values) && values.length > limit) {
+    throw new AppError('Validation failed', 400, errorCodes.VALIDATION_ERROR, {
+      fields: [{ field, message: field + ' may contain at most ' + limit + ' values' }],
+    });
+  }
+}
+
 function validateLinearSystem(schema, body) {
+  checkArrayLimit(body?.matrix, 'matrix', MAX_MATRIX_ORDER);
+  if (Array.isArray(body?.matrix)) {
+    body.matrix.forEach((row, index) => checkArrayLimit(row, 'matrix.' + index, MAX_MATRIX_ORDER));
+  }
+  checkArrayLimit(body?.constants, 'constants', MAX_MATRIX_ORDER);
+  checkArrayLimit(body?.initialGuess, 'initialGuess', MAX_MATRIX_ORDER);
   const value = validate(schema, body);
   const size = value.matrix.length;
   const dimensionErrors = [];
@@ -436,10 +464,12 @@ function validateLinearSystem(schema, body) {
     );
   }
 
+  if (value.maxIterations !== undefined) validateLinearWork(size, value.maxIterations);
   return value;
 }
 
 function validateInterpolation(schema, body, options) {
+  checkArrayLimit(body?.points, 'points', MAX_INTERPOLATION_POINTS);
   const value = validate(schema, body);
   const errors = [];
 
@@ -537,6 +567,7 @@ function validateInterpolation(schema, body, options) {
 }
 
 function validateTabularDifferentiation(schema, body, options) {
+  checkArrayLimit(body?.points, 'points', MAX_INTERPOLATION_POINTS);
   const value = validate(schema, body);
   const errors = [];
   const minPoints = options.minPoints || 2;
@@ -660,11 +691,6 @@ function buildRequiredStencilXValues(targetX, h, stencil) {
 
 function hasPointAt(points, x) {
   return points.some((point) => Math.abs(point.x - x) <= DIFFERENTIATION_POINT_TOLERANCE);
-}
-
-function isWholeStepMultiple(x0, xn, h) {
-  const rawSteps = (xn - x0) / h;
-  return rawSteps > 0 && Math.abs(rawSteps - Math.round(rawSteps)) <= ODE_STEP_MULTIPLE_TOLERANCE;
 }
 
 module.exports = {

@@ -3,15 +3,15 @@
 const originalFetch = global.fetch;
 const originalEnv = process.env;
 const { prisma } = require('../db');
-const { generateAccessToken } = require('../modules/auth/token');
+const { createTestSession } = require('./helpers/authSession');
 const { aiCircuitBreaker } = require('../modules/explanations/circuitBreaker');
-const { resetAiCallQuota } = require('../common/middleware/rateLimiter');
+const { resetRateLimits } = require('../common/middleware/rateLimiter');
 const aiExplanationRepository = require('../db/repositories/aiExplanationRepository');
 
 describe('Explanation API with Hardened Resilience & Caching', () => {
   beforeEach(() => {
     aiCircuitBreaker.reset();
-    resetAiCallQuota();
+    resetRateLimits();
     jest.spyOn(aiExplanationRepository, 'create').mockResolvedValue({});
 
     process.env = {
@@ -56,12 +56,11 @@ describe('Explanation API with Hardened Resilience & Caching', () => {
         return originalFetch(url, options);
       }
 
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({
+      return Response.json({
           model: 'test-model',
           choices: [
             {
+              finish_reason: 'stop',
               message: {
                 content: 'The method converged by narrowing the interval.',
               },
@@ -71,7 +70,6 @@ describe('Explanation API with Hardened Resilience & Caching', () => {
             prompt_tokens: 10,
             completion_tokens: 8,
           },
-        }),
       });
     });
     const { server, baseUrl } = await startApp();
@@ -163,13 +161,10 @@ describe('Explanation API with Hardened Resilience & Caching', () => {
         });
       }
 
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({
+      return Response.json({
           model: 'test-model',
-          choices: [{ message: { content: 'Success on retry attempt.' } }],
+          choices: [{ finish_reason: 'stop', message: { content: 'Success on retry attempt.' } }],
           usage: { total_tokens: 20 },
-        }),
       });
     });
 
@@ -272,7 +267,7 @@ describe('Explanation API with Hardened Resilience & Caching', () => {
       expect(response.status).toBe(502);
       expect(body.success).toBe(false);
       expect(body.error.code).toBe('AI_SERVICE_ERROR');
-      expect(body.error.message).toContain('circuit breaker is open');
+      expect(body.error.message).toBe('The explanation could not be completed. Please retry.');
       // Verify no external AI fetch calls were attempted while circuit is open
       expect(getProviderCalls()).toHaveLength(0);
     } finally {
@@ -400,19 +395,16 @@ describe('Explanation API with Hardened Resilience & Caching', () => {
         passwordHash: 'dummy_hash',
       },
     });
-    const accessToken = generateAccessToken(testUser.id);
+    const { accessToken } = await createTestSession(testUser.id);
 
     global.fetch.mockImplementation((url, options) => {
       if (String(url).startsWith('http://127.0.0.1')) {
         return originalFetch(url, options);
       }
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({
+      return Response.json({
           model: 'test-model',
-          choices: [{ message: { content: 'Authenticated explanation content.' } }],
+          choices: [{ finish_reason: 'stop', message: { content: 'Authenticated explanation content.' } }],
           usage: { prompt_tokens: 5, completion_tokens: 5 },
-        }),
       });
     });
 
@@ -466,13 +458,10 @@ describe('Explanation API with Hardened Resilience & Caching', () => {
       if (String(url).startsWith('http://127.0.0.1')) {
         return originalFetch(url, options);
       }
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({
+      return Response.json({
           model: 'test-model',
-          choices: [{ message: { content: 'Anonymous explanation content.' } }],
+          choices: [{ finish_reason: 'stop', message: { content: 'Anonymous explanation content.' } }],
           usage: { prompt_tokens: 5, completion_tokens: 5 },
-        }),
       });
     });
 

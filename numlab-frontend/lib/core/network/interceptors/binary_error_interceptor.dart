@@ -6,11 +6,27 @@ import 'package:dio/dio.dart';
 /// Successful binary responses never pass through this decoder.
 class BinaryErrorInterceptor extends Interceptor {
   @override
-  void onError(DioException err, ErrorInterceptorHandler handler) {
+  Future<void> onError(
+    DioException err,
+    ErrorInterceptorHandler handler,
+  ) async {
     final response = err.response;
-    final body = response?.data;
+    var body = response?.data;
+    if (err.type == DioExceptionType.badResponse && body is ResponseBody) {
+      final bytes = <int>[];
+      try {
+        await for (final chunk in body.stream) {
+          bytes.addAll(chunk);
+          if (bytes.length > 65536) break;
+        }
+        body = bytes;
+      } on Exception catch (_) {
+        // Retain the original HTTP failure when an error body is interrupted.
+      }
+    }
     if (err.type == DioExceptionType.badResponse &&
-        err.requestOptions.responseType == ResponseType.bytes &&
+        (err.requestOptions.responseType == ResponseType.bytes ||
+            err.requestOptions.responseType == ResponseType.stream) &&
         body is List<int>) {
       try {
         final decoded = jsonDecode(utf8.decode(body));

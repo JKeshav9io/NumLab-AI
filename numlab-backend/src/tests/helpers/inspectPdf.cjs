@@ -7,11 +7,10 @@ async function inspectPdf(bytes) {
   const task = getDocument({
     data: new Uint8Array(bytes),
     useSystemFonts: true,
-    isEvalSupported: false,
     verbosity: 0,
   });
-  const document = await task.promise;
   try {
+    const document = await task.promise;
     const pages = [];
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number);
@@ -34,7 +33,7 @@ async function inspectPdf(bytes) {
     }
     return { pages };
   } finally {
-    await document.destroy();
+    await task.destroy();
   }
 }
 

@@ -6,6 +6,8 @@ import 'package:numlab_frontend/features/auth/data/models/user_model.dart';
 
 /// Contract for remote authentication API interactions.
 abstract interface class AuthRemoteDataSource {
+  Future<UserModel> updateName(String name);
+
   /// Registers a new user with email and password.
   Future<AuthResponseModel> register({
     required String email,
@@ -46,6 +48,19 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   }) : _dio = dio;
 
   final Dio _dio;
+
+  @override
+  Future<UserModel> updateName(String name) async {
+    final response = await _dio.patch<Map<String, dynamic>>(
+      ApiConstants.userMePath,
+      data: <String, dynamic>{'name': name},
+    );
+    final body = response.data;
+    if (body == null || body['data'] == null) {
+      throw const FormatException('Malformed name update response envelope');
+    }
+    return UserModel.fromResponseData(body['data']);
+  }
 
   Options? _authOptions(String? token) {
     if (token != null && token.isNotEmpty) {

@@ -17,6 +17,15 @@ class AuthRepositoryImpl implements AuthRepository {
   final AuthRemoteDataSource _remoteDataSource;
 
   @override
+  Future<Either<Failure, UserModel>> updateName(String name) async {
+    try {
+      return Right(await _remoteDataSource.updateName(name));
+    } on Exception catch (error, stackTrace) {
+      return Left(mapExceptionToFailure(error, stackTrace));
+    }
+  }
+
+  @override
   Future<Either<Failure, AuthResponseModel>> register({
     required String email,
     required String password,

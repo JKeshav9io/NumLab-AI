@@ -260,8 +260,11 @@ void main() {
         );
 
         expect(find.text('Calculating...'), findsOneWidget);
-        final button = tester.widget<ElevatedButton>(
-          find.byKey(const Key('solver_submit_button')),
+        final button = tester.widget<FilledButton>(
+          find.descendant(
+            of: find.byKey(const Key('solver_submit_button')),
+            matching: find.byType(FilledButton),
+          ),
         );
         expect(button.onPressed, isNull);
       },
@@ -320,10 +323,28 @@ void main() {
         );
 
         expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-        expect(find.text('Calculation Result'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('Root found'),
+          ),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('solver_result_display')), findsOneWidget);
-        expect(find.text('Method: bisection'), findsOneWidget);
-        expect(find.text('Root: 2.0'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('bisection'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
       },
     );
 
@@ -371,7 +392,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-        expect(find.text('Root: 2.0'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
       },
     );
   });

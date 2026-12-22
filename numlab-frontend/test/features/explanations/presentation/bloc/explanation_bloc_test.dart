@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:numlab_frontend/core/error/failures.dart';
 import 'package:numlab_frontend/features/explanations/domain/entities/entities.dart';
+import 'package:numlab_frontend/features/explanations/domain/entities/explanation_update.dart';
 import 'package:numlab_frontend/features/explanations/domain/usecases/explain_use_case.dart';
 import 'package:numlab_frontend/features/explanations/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_result.dart';
@@ -26,6 +27,18 @@ class MockExplainUseCase extends Fake implements ExplainUseCase {
     focus: focus,
     includeGraphSummary: includeGraphSummary,
   );
+  @override
+  Stream<Either<Failure, ExplanationUpdate>> stream({
+    required SolverResult solverResult,
+    String? focus,
+    bool? includeGraphSummary,
+  }) async* {
+    yield (await call(
+      solverResult: solverResult,
+      focus: focus,
+      includeGraphSummary: includeGraphSummary,
+    )).map((value) => ExplanationUpdate(result: value));
+  }
 }
 
 void main() {

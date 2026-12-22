@@ -7,6 +7,8 @@ import 'package:numlab_frontend/core/theme/app_spacing.dart';
 import 'package:numlab_frontend/core/theme/app_typography.dart';
 import 'package:numlab_frontend/features/explanations/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/explanations/presentation/widgets/explanation_content.dart';
+import 'package:numlab_frontend/features/explanations/presentation/widgets/explanation_progress.dart';
+import 'package:numlab_frontend/features/explanations/presentation/widgets/workspace_explanation_panel.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_result.dart';
 import 'package:numlab_frontend/injection_container.dart';
 
@@ -21,6 +23,7 @@ class AiExplanationView extends StatefulWidget {
     this.explanationBloc,
     this.focus = 'steps',
     this.includeGraphSummary,
+    this.workspaceStyle = false,
     super.key = const Key('solver_ai_explanation_section'),
   });
 
@@ -36,12 +39,16 @@ class AiExplanationView extends StatefulWidget {
   /// Whether to include graphical trends in explanation.
   final bool? includeGraphSummary;
 
+  /// Live workspace adoption only; historical detail keeps its existing layout.
+  final bool workspaceStyle;
+
   @override
   State<AiExplanationView> createState() => _AiExplanationViewState();
 }
 
 class _AiExplanationViewState extends State<AiExplanationView> {
   ExplanationBloc? _createdBloc;
+  ExplanationBloc? _lastResolvedBloc;
 
   ExplanationBloc? _resolveBloc(BuildContext context) {
     if (widget.explanationBloc != null) {
@@ -69,6 +76,13 @@ class _AiExplanationViewState extends State<AiExplanationView> {
 
   @override
   void dispose() {
+    final borrowed = _lastResolvedBloc;
+    if (widget.workspaceStyle &&
+        _createdBloc == null &&
+        borrowed != null &&
+        !borrowed.isClosed) {
+      borrowed.add(const ExplanationReset());
+    }
     unawaited(_createdBloc?.close());
     super.dispose();
   }
@@ -86,8 +100,15 @@ class _AiExplanationViewState extends State<AiExplanationView> {
   @override
   Widget build(BuildContext context) {
     final bloc = _resolveBloc(context);
+    _lastResolvedBloc = bloc;
 
     if (bloc == null) {
+      if (widget.workspaceStyle) {
+        return const WorkspaceExplanationPanel(
+          state: ExplanationInitial(),
+          onRequest: null,
+        );
+      }
       return _buildContainer(
         context,
         child: _buildIdleState(context, null),
@@ -97,24 +118,24 @@ class _AiExplanationViewState extends State<AiExplanationView> {
     return BlocBuilder<ExplanationBloc, ExplanationState>(
       bloc: bloc,
       builder: (context, state) {
+        if (widget.workspaceStyle) {
+          return WorkspaceExplanationPanel(
+            state: state,
+            onRequest: state is ExplanationLoading
+                ? null
+                : () => _requestExplanation(bloc),
+          );
+        }
         return _buildContainer(
           context,
-          cached: state is ExplanationSuccess && state.explanation.cached,
-          fresh:
-              state is ExplanationSuccess &&
-              state.explanation.cacheStatus == false,
           child: switch (state) {
             ExplanationInitial() => _buildIdleState(context, bloc),
-            ExplanationLoading(:final isSlow) => _buildLoadingState(
-              context,
-              isSlow: isSlow,
-            ),
+            ExplanationLoading(:final isSlow, :final partialText) =>
+              ExplanationProgress(isSlow: isSlow, partialText: partialText),
             ExplanationSuccess(:final explanation) => _buildSuccessState(
               context,
               bloc,
               explanation.explanation,
-              explanation.focus,
-              explanation.model,
             ),
             ExplanationFailure() => _buildFailureState(
               context,
@@ -130,8 +151,6 @@ class _AiExplanationViewState extends State<AiExplanationView> {
   Widget _buildContainer(
     BuildContext context, {
     required Widget child,
-    bool cached = false,
-    bool fresh = false,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -165,21 +184,6 @@ class _AiExplanationViewState extends State<AiExplanationView> {
                   ),
                 ),
               ),
-              if (cached || fresh)
-                Chip(
-                  key: Key(
-                    cached
-                        ? 'explanation_cached_chip'
-                        : 'explanation_fresh_chip',
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  label: Text(
-                    cached ? 'Cached' : 'Fresh',
-                    style: AppTypography.labelSmall.copyWith(
-                      color: AppColors.accent,
-                    ),
-                  ),
-                ),
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -198,57 +202,10 @@ class _AiExplanationViewState extends State<AiExplanationView> {
     );
   }
 
-  Widget _buildLoadingState(BuildContext context, {required bool isSlow}) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const SizedBox(
-              key: Key('explanation_loading_indicator'),
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                'Generating AI explanation...',
-                style: AppTypography.bodyMedium.copyWith(
-                  color: isDark
-                      ? AppColors.darkTextSecondary
-                      : AppColors.lightTextSecondary,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (isSlow) ...[
-          const SizedBox(height: AppSpacing.xs),
-          const Text(
-            'The AI is taking longer to respond. Please keep waiting.',
-            key: Key('explanation_slow_message'),
-          ),
-        ],
-        const SizedBox(height: AppSpacing.xs),
-        FilledButton.icon(
-          key: const Key('explain_with_ai_button_disabled'),
-          onPressed: null,
-          icon: const Icon(Icons.hourglass_empty, size: 18),
-          label: const Text('Explain with AI'),
-        ),
-      ],
-    );
-  }
-
   Widget _buildSuccessState(
     BuildContext context,
     ExplanationBloc bloc,
     String explanationText,
-    String focus,
-    String model,
   ) {
     return Column(
       key: const Key('explanation_success_view'),
@@ -265,27 +222,6 @@ class _AiExplanationViewState extends State<AiExplanationView> {
             icon: const Icon(Icons.refresh, size: 16),
             label: const Text('Retry'),
           ),
-        if (focus.isNotEmpty || model.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.sm),
-          Wrap(
-            spacing: AppSpacing.xs,
-            runSpacing: AppSpacing.xs,
-            children: [
-              if (focus.isNotEmpty)
-                Chip(
-                  key: const Key('explanation_focus_chip'),
-                  visualDensity: VisualDensity.compact,
-                  label: Text('Focus: $focus'),
-                ),
-              if (model.isNotEmpty)
-                Chip(
-                  key: const Key('explanation_model_chip'),
-                  visualDensity: VisualDensity.compact,
-                  label: Text('Model: $model'),
-                ),
-            ],
-          ),
-        ],
       ],
     );
   }
@@ -299,6 +235,8 @@ class _AiExplanationViewState extends State<AiExplanationView> {
       key: const Key('explanation_failure_view'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (failure.partialText.isNotEmpty)
+          ExplanationContent(content: failure.partialText),
         Row(
           children: [
             const Icon(Icons.error_outline, color: AppColors.error, size: 18),

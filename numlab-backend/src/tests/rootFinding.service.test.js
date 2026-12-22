@@ -41,7 +41,7 @@ describe('Root-finding services', () => {
 
   test('Newton-Raphson returns failed when derivative is near zero', () => {
     const result = solveNewtonRaphson({
-      equation: 'x^2',
+      equation: 'x^2 + 1',
       derivativeEquation: '2*x',
       initialGuess: 0,
       tolerance: 0.0001,

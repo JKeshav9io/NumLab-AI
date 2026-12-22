@@ -1,17 +1,21 @@
 'use strict';
 
-const { compileExpression, evaluateAt } = require('../../../common/utils/mathParser');
+const { compileExpression, evaluateAt, GRAPH_SEGMENTS, sampleFunctionGraph } = require('../../../common/utils/mathParser');
+const { AppError, errorCodes } = require('../../../common/errors');
 const round = require('../../../common/utils/round');
+const { MAX_SUBINTERVALS, requireProgress, shouldRecord } = require('../solverWork');
 
-const DEFAULT_GRAPH_POINT_COUNT = 80;
-
-function compileIntegrand(equation) {
-  const compiled = compileExpression(equation);
+function compileIntegrand({ equation, subintervals, points, includeGraphData }) {
+  const evaluations = (subintervals === undefined ? points : subintervals + 1)
+    + (includeGraphData ? GRAPH_SEGMENTS + 1 : 0);
+  const compiled = compileExpression(equation, { evaluations });
+  const scope = new Map();
 
   return {
     compiled,
     evaluate(x) {
-      return evaluateAt(compiled, { x });
+      scope.set('x', x);
+      return evaluateAt(compiled, scope);
     },
   };
 }
@@ -45,20 +49,20 @@ function buildFinalAnswer(integral, exactValue, reason) {
   };
 }
 
-function buildGraphData(compiled, lowerBound, upperBound, pointCount = DEFAULT_GRAPH_POINT_COUNT) {
-  const points = [];
-  const step = (upperBound - lowerBound) / pointCount;
-
-  for (let index = 0; index <= pointCount; index++) {
-    const x = index === pointCount ? upperBound : lowerBound + step * index;
-
-    points.push({
-      x: round(x),
-      y: round(evaluateAt(compiled, { x })),
-    });
+function resolveGrid(lowerBound, upperBound, subintervals, multiple = 1) {
+  if (!Number.isSafeInteger(subintervals) || subintervals < multiple
+    || subintervals > MAX_SUBINTERVALS || subintervals % multiple !== 0) {
+    throw new AppError(
+      'Subinterval count must satisfy the rule and stay within the calculation limit',
+      400,
+      errorCodes.SOLVER_PRECONDITION_FAILED
+    );
   }
-
-  return points;
+  const h = round((upperBound - lowerBound) / subintervals);
+  const message = 'Integration spacing is too small to advance at the requested scale';
+  requireProgress(lowerBound, lowerBound + h, message);
+  requireProgress(upperBound - h, upperBound, message);
+  return h;
 }
 
 function buildExplanation(method, steps) {
@@ -82,17 +86,21 @@ function buildResult({ method, input, iterations, finalAnswer, explanation, grap
   };
 }
 
-function buildNewtonCotesRows(evaluate, lowerBound, h, subintervals, getCoefficient) {
+function buildNewtonCotesRows(evaluate, lowerBound, upperBound, h, subintervals, getCoefficient) {
   const iterations = [];
   let weightedSum = 0;
+  let previousX = lowerBound;
 
   for (let index = 0; index <= subintervals; index++) {
-    const x = lowerBound + h * index;
+    const x = index === subintervals ? upperBound : lowerBound + h * index;
+    if (index > 0) requireProgress(previousX, x, 'Integration grid points coincide at this scale');
+    previousX = x;
     const fX = evaluate(x);
     const coefficient = getCoefficient(index, subintervals);
     const weightedValue = coefficient * fX;
 
-    weightedSum += weightedValue;
+    weightedSum = round(weightedSum + weightedValue);
+    if (!shouldRecord(index + 1, subintervals + 1)) continue;
     iterations.push({
       index,
       x: round(x),
@@ -110,10 +118,11 @@ function buildNewtonCotesRows(evaluate, lowerBound, h, subintervals, getCoeffici
 module.exports = {
   buildExplanation,
   buildFinalAnswer,
-  buildGraphData,
+  buildGraphData: sampleFunctionGraph,
   buildInput,
   buildNewtonCotesRows,
   buildResult,
   compileIntegrand,
+  resolveGrid,
   round,
 };

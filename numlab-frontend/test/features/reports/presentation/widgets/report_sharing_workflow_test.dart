@@ -18,6 +18,7 @@ import 'package:numlab_frontend/features/reports/presentation/services/report_de
 import 'package:numlab_frontend/features/reports/presentation/services/report_preview_renderer.dart';
 import 'package:numlab_frontend/features/reports/presentation/services/report_sharing.dart';
 import 'package:numlab_frontend/injection_container.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 import '../bloc/report_share_bloc_test.dart';
 import '../pages/report_preview_page_test.dart';
@@ -129,6 +130,73 @@ void main() {
       tap(tester, 'report_generate_button');
   Finder shareButton() => find.byKey(const Key('report_share_button'));
 
+  for (final outcome in ReportShareOutcome.values) {
+    widgetCase('preview shares original bytes with $outcome', (tester) async {
+      sharing.handler = () async => outcome;
+      await launch(tester);
+      await generatePdf(tester);
+      await tap(tester, 'report_preview_button');
+      await tester.pumpAndSettle();
+      await tap(tester, 'report_share_button');
+      await tester.pumpAndSettle();
+      expect(sharing.reports.single, same(report));
+      expect(sharing.reports.single.bytes, same(report.bytes));
+      expect(sharing.origins.single.isFinite, isTrue);
+      expect(sharing.origins.single.isEmpty, isFalse);
+      expect(generate.ids, [id]);
+      expect(delivery.reports, isEmpty);
+      final notice = tester.widget<AppNotice>(
+        find.byKey(const Key('report_share_message')),
+      );
+      expect(notice.message, switch (outcome) {
+        ReportShareOutcome.targetSelected => contains(
+          'Completion is not confirmed',
+        ),
+        ReportShareOutcome.cancelled => contains('Share cancelled'),
+        ReportShareOutcome.unconfirmed => contains('no confirmed result'),
+        ReportShareOutcome.unsupported => contains(
+          'unavailable on this platform or browser',
+        ),
+        ReportShareOutcome.busy => contains('Another share is still open'),
+      });
+    });
+  }
+
+  widgetCase('preview and detail share one busy delivery lifetime', (
+    tester,
+  ) async {
+    final pending = Completer<ReportShareOutcome>();
+    sharing.handler = () => pending.future;
+    await launch(tester);
+    await generatePdf(tester);
+    await tap(tester, 'report_preview_button');
+    await tester.pumpAndSettle();
+    await tap(tester, 'report_share_button');
+    expect(sharing.reports, hasLength(1));
+    final save = tester.widget<AppButton>(
+      find.byKey(const Key('report_save_button')),
+    );
+    expect(save.onPressed, isNull);
+    await tap(tester, 'report_preview_back');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      tester
+          .widget<AppButton>(find.byKey(const Key('report_save_button')))
+          .onPressed,
+      isNull,
+    );
+    pending.complete(ReportShareOutcome.targetSelected);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<AppButton>(find.byKey(const Key('report_save_button')))
+          .onPressed,
+      isNotNull,
+    );
+    expect(generate.ids, [id]);
+    expect(sharing.reports, hasLength(1));
+  });
+
   widgetCase(
     'eligible history shares the exact ready PDF without another API request',
     (tester) async {
@@ -194,7 +262,7 @@ void main() {
       await launch(tester);
       await generatePdf(tester);
       await tester.ensureVisible(shareButton());
-      final original = tester.widget<OutlinedButton>(shareButton()).onPressed!;
+      final original = tester.widget<AppButton>(shareButton()).onPressed!;
       original();
       original();
       original();
@@ -202,10 +270,10 @@ void main() {
       await tester.pump();
       expect(sharing.reports, hasLength(1));
       expect(find.text('Opening sharing…'), findsOneWidget);
-      expect(tester.widget<OutlinedButton>(shareButton()).onPressed, isNull);
+      expect(tester.widget<AppButton>(shareButton()).onPressed, isNull);
       expect(
         tester
-            .widget<ElevatedButton>(find.byKey(const Key('report_save_button')))
+            .widget<AppButton>(find.byKey(const Key('report_save_button')))
             .onPressed,
         isNull,
       );
@@ -213,7 +281,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<ElevatedButton>(find.byKey(const Key('report_save_button')))
+            .widget<AppButton>(find.byKey(const Key('report_save_button')))
             .onPressed,
         isNotNull,
       );
@@ -226,8 +294,8 @@ void main() {
       await generatePdf(tester);
       await tap(tester, 'report_share_button');
       final text = tester
-          .widget<Text>(find.byKey(const Key('report_share_message')))
-          .data!;
+          .widget<AppNotice>(find.byKey(const Key('report_share_message')))
+          .message;
       expect(text, switch (outcome) {
         ReportShareOutcome.cancelled => contains('Share cancelled'),
         ReportShareOutcome.targetSelected => contains(
@@ -287,7 +355,7 @@ void main() {
       (tester) async {
         await launch(tester);
         await generatePdf(tester);
-        final oldTap = tester.widget<OutlinedButton>(shareButton()).onPressed!;
+        final oldTap = tester.widget<AppButton>(shareButton()).onPressed!;
         if (changed == 'account') {
           auth.change(
             AuthAuthenticated(
@@ -313,7 +381,7 @@ void main() {
     generate.handler = (_) async => Right(PdfReport(bytes: const []));
     await launch(tester);
     await generatePdf(tester);
-    expect(tester.widget<OutlinedButton>(shareButton()).onPressed, isNull);
+    expect(tester.widget<AppButton>(shareButton()).onPressed, isNull);
     expect(find.textContaining('PDF data is unavailable'), findsOneWidget);
     expect(sharing.reports, isEmpty);
   });
@@ -365,8 +433,8 @@ void main() {
         await generatePdf(tester);
         final button = find.byKey(Key('report_${action}_button'));
         final oldTap = action == 'save'
-            ? tester.widget<ElevatedButton>(button).onPressed!
-            : tester.widget<OutlinedButton>(button).onPressed!;
+            ? tester.widget<AppButton>(button).onPressed!
+            : tester.widget<AppButton>(button).onPressed!;
         if (changed == 'account') {
           auth.change(
             AuthAuthenticated(

@@ -16,8 +16,7 @@ function renderBasicTemplate(doc, run) {
 
   const output = run.outputPayload || {};
   const input = run.inputPayload || {};
-  const explanations = run.aiExplanations || [];
-  const latestExplanation = explanations.length > 0 ? explanations[explanations.length - 1] : null;
+  const latestExplanation = run.latestExplanation;
 
   const pageWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
 
@@ -68,7 +67,7 @@ function renderBasicTemplate(doc, run) {
     .font('Helvetica-Bold')
     .fontSize(14)
     .fillColor(primaryColor)
-    .text(output.method || run.method || 'Numerical Method Solution');
+    .text(displayValue(output.method || run.method || 'Numerical Method Solution', 400));
 
   doc.moveDown(0.3);
 
@@ -84,7 +83,7 @@ function renderBasicTemplate(doc, run) {
     .fillColor(textColor)
     .text('Status: ', doc.page.margins.left + 10, startY + 9, { continued: true })
     .fillColor(statusColor)
-    .text((output.status || 'completed').toUpperCase(), { continued: true })
+    .text(displayValue(output.status || 'completed', 40).toUpperCase(), { continued: true })
     .fillColor(textColor)
     .text('   |   Execution Time: ', { continued: true })
     .font('Helvetica')
@@ -92,7 +91,7 @@ function renderBasicTemplate(doc, run) {
     .font('Helvetica-Bold')
     .text('   |   Iterations: ', { continued: true })
     .font('Helvetica')
-    .text(`${output.iterations?.length ?? 0}`);
+    .text(`${output.finalAnswer.iterationsUsed ?? output.finalAnswer.stepsUsed ?? output.iterations?.length ?? 0}`);
 
   doc.moveDown(2);
 
@@ -102,14 +101,12 @@ function renderBasicTemplate(doc, run) {
   renderSectionHeading(doc, '1. Problem Input & Parameters', primaryColor);
 
   doc.font('Helvetica').fontSize(9).fillColor(textColor);
-  const inputEntries = Object.entries(input).filter(([k]) => !['includeExplanation', 'includeGraphData'].includes(k));
+  const inputEntries = Object.entries(input)
+    .filter(([k]) => !['includeExplanation', 'includeGraphData'].includes(k)).slice(0, 24);
 
   if (inputEntries.length > 0) {
     inputEntries.forEach(([key, val]) => {
-      let formattedVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
-      if (formattedVal.length > 90) {
-        formattedVal = formattedVal.slice(0, 87) + '...';
-      }
+      const formattedVal = displayValue(val, 90);
       doc
         .font('Helvetica-Bold')
         .text(`• ${formatKeyName(key)}: `, { continued: true })
@@ -127,25 +124,23 @@ function renderBasicTemplate(doc, run) {
   // ----------------------------------------------------
   renderSectionHeading(doc, '2. Final Solution & Results', primaryColor);
 
-  if (output.finalAnswer) {
-    const finalAnswerEntries = Object.entries(output.finalAnswer);
-    doc
-      .rect(doc.page.margins.left, doc.y, pageWidth, 20 + finalAnswerEntries.length * 15)
-      .fillAndStroke('#eff6ff', '#bfdbfe');
-
-    const answerBoxTop = doc.y + 8;
-    finalAnswerEntries.forEach(([key, val], idx) => {
-      let displayVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
-      doc
-        .font('Helvetica-Bold')
-        .fontSize(9)
-        .fillColor(primaryColor)
-        .text(`  ${formatKeyName(key)}: `, doc.page.margins.left + 10, answerBoxTop + idx * 15, { continued: true })
-        .font('Courier-Bold')
-        .fillColor(textColor)
-        .text(displayVal);
-    });
-    doc.y = answerBoxTop + finalAnswerEntries.length * 15 + 12;
+  const finalAnswerEntries = Object.entries(output.finalAnswer).slice(0, 24);
+  if (finalAnswerEntries.length) {
+    for (const [key, value] of finalAnswerEntries) {
+      const display = displayValue(value, 1000);
+      const label = formatKeyName(key);
+      doc.font('Courier-Bold').fontSize(9);
+      const textWidth = pageWidth - 20;
+      const rowHeight = doc.heightOfString(label + ': ' + display, { width: textWidth }) + 8;
+      checkPageSpace(doc, rowHeight);
+      const rowY = doc.y;
+      doc.rect(doc.page.margins.left, rowY, pageWidth, rowHeight).fillAndStroke('#eff6ff', '#bfdbfe');
+      doc.font('Helvetica-Bold').fillColor(primaryColor)
+        .text(label + ': ', doc.page.margins.left + 10, rowY + 4, { width: textWidth, continued: true })
+        .font('Courier-Bold').fillColor(textColor).text(display);
+      doc.x = doc.page.margins.left;
+      doc.y = rowY + rowHeight;
+    }
   } else {
     doc.font('Helvetica').fontSize(9).fillColor(textColor).text('No structured final answer recorded.');
   }
@@ -155,14 +150,14 @@ function renderBasicTemplate(doc, run) {
   // ----------------------------------------------------
   // 5. Warnings (if any)
   // ----------------------------------------------------
-  if (output.warnings && output.warnings.length > 0) {
+  if (Array.isArray(output.warnings) && output.warnings.length > 0) {
     renderSectionHeading(doc, 'Warnings & Convergence Notices', '#b45309');
-    output.warnings.forEach((warn) => {
+    output.warnings.slice(0, 20).forEach((warn) => {
       doc
         .font('Helvetica')
         .fontSize(9)
         .fillColor('#92400e')
-        .text(`⚠️  ${warn}`);
+        .text(`⚠️  ${displayValue(warn, 250)}`);
     });
     doc.moveDown(1.5);
   }
@@ -170,7 +165,7 @@ function renderBasicTemplate(doc, run) {
   // ----------------------------------------------------
   // 6. Step-by-Step Iteration Table
   // ----------------------------------------------------
-  if (output.iterations && output.iterations.length > 0) {
+  if (Array.isArray(output.iterations) && output.iterations.length > 0) {
     checkPageSpace(doc, 140);
     renderSectionHeading(doc, '3. Step-by-Step Iterations', primaryColor);
 
@@ -195,8 +190,9 @@ function renderBasicTemplate(doc, run) {
     checkPageSpace(doc, 140);
     renderSectionHeading(doc, '5. AI Pedagogical Analysis', primaryColor);
 
-    const explanationText = String(latestExplanation.responseText).trim();
-    const focusMode = latestExplanation.focusMode || 'steps';
+    const explanationText = displayValue(latestExplanation.responseText, 8000).trim()
+      + (latestExplanation.excerpt ? '\n[Explanation excerpt]' : '');
+    const focusMode = displayValue(latestExplanation.focusMode || 'steps', 32);
 
     doc
       .font('Helvetica-Bold')
@@ -271,8 +267,13 @@ function renderSectionHeading(doc, title, color) {
 /**
  * Formats camelCase object keys into human readable labels.
  */
+function displayValue(value, limit) {
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  return text.length > limit ? text.slice(0, limit - 3) + '...' : text;
+}
+
 function formatKeyName(key) {
-  const result = key.replace(/([A-Z])/g, ' $1');
+  const result = key.slice(0, 64).replace(/([A-Z])/g, ' $1');
   return result.charAt(0).toUpperCase() + result.slice(1);
 }
 
@@ -293,9 +294,10 @@ function checkPageSpace(doc, requiredSpace) {
 function renderIterationTable(doc, iterations, pageWidth) {
   if (!iterations || iterations.length === 0) return;
 
-  const sampleRow = iterations[0];
+  const sampleRow = iterations[0] ?? {};
   const rawKeys = Object.keys(sampleRow).filter((k) => !['formulaTemplate', 'substitution'].includes(k));
   const keys = rawKeys.slice(0, 6); // Max 6 columns for clean PDF fitting
+  if (keys.length === 0) return;
   const colWidth = Math.floor(pageWidth / keys.length);
 
   // Table header
@@ -316,8 +318,7 @@ function renderIterationTable(doc, iterations, pageWidth) {
 
   doc.y = headerY + 18;
 
-  // Table rows (cap rendering at 100 rows to prevent run-away PDF bloat while showing full data)
-  const displayRows = iterations.slice(0, 100);
+  const displayRows = iterations.length <= 100 ? iterations : [...iterations.slice(0, 98), ...iterations.slice(-2)];
   displayRows.forEach((row, rowIdx) => {
     checkPageSpace(doc, 20);
     const rowY = doc.y;
@@ -331,14 +332,10 @@ function renderIterationTable(doc, iterations, pageWidth) {
 
     doc.font('Courier').fontSize(7.5).fillColor('#1e293b');
     keys.forEach((key, colIdx) => {
-      let cellVal = row[key];
-      if (typeof cellVal === 'number') {
-        cellVal = Number.isInteger(cellVal) ? String(cellVal) : cellVal.toFixed(6);
-      } else if (typeof cellVal === 'object' && cellVal !== null) {
-        cellVal = JSON.stringify(cellVal);
-      } else {
-        cellVal = String(cellVal ?? '');
-      }
+      const value = row?.[key];
+      const cellVal = typeof value === 'number' && String(value).length > 11
+        ? value.toExponential(5)
+        : displayValue(value, 100);
 
       doc.text(
         cellVal,
@@ -356,30 +353,44 @@ function renderIterationTable(doc, iterations, pageWidth) {
       .font('Helvetica-Oblique')
       .fontSize(8)
       .fillColor('#64748b')
-      .text(`... and ${iterations.length - 100} more iterations truncated for document readability.`);
+      .text(`${iterations.length - 100} intermediate rows omitted. The final recorded rows are shown above.`);
   }
 }
 
 /**
  * Draws a clean 2D line/scatter chart directly on the PDF using vector paths.
  */
-function renderVectorChart(doc, graphData, pageWidth) {
-  // Extract coordinate points
-  let points = [];
-  let scatterPoints = [];
-
-  if (Array.isArray(graphData)) {
-    points = graphData.filter((p) => p && typeof p.x === 'number' && typeof p.y === 'number');
-  } else if (typeof graphData === 'object' && graphData !== null) {
-    if (Array.isArray(graphData.sampledCurve)) {
-      points = graphData.sampledCurve.filter((p) => p && typeof p.x === 'number' && typeof p.y === 'number');
+function sampleChart(series, preserveGaps = false) {
+  if (!Array.isArray(series)) return [];
+  const stride = Math.max(1, Math.ceil((series.length - 1) / 499));
+  const result = [];
+  let gap = false;
+  for (let index = 0; index < series.length; index++) {
+    const point = series[index];
+    if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) {
+      gap = true;
+      continue;
     }
-    if (Array.isArray(graphData.originalPoints)) {
-      scatterPoints = graphData.originalPoints.filter((p) => p && typeof p.x === 'number' && typeof p.y === 'number');
+    if (index % stride === 0 || index === series.length - 1) {
+      if (preserveGaps && gap && result.length) result.push(null);
+      result.push(point);
+      gap = false;
     }
   }
+  return result;
+}
 
-  if (points.length < 2 && scatterPoints.length === 0) {
+function chartFraction(value, min, max) {
+  if (max === min) return 0;
+  if (Number.isFinite(max - min)) return (value - min) / (max - min);
+  return (value / 2 - min / 2) / (max / 2 - min / 2);
+}
+
+function renderVectorChart(doc, graphData, pageWidth) {
+  const points = sampleChart(Array.isArray(graphData) ? graphData : graphData?.sampledCurve, true);
+  const scatterPoints = sampleChart(graphData?.originalPoints);
+  const validPoints = points.filter(Boolean);
+  if (validPoints.length < 2 && scatterPoints.length === 0) {
     doc.font('Helvetica').fontSize(9).fillColor('#6b7280').text('No plottable 2D coordinate points available.');
     return;
   }
@@ -390,15 +401,16 @@ function renderVectorChart(doc, graphData, pageWidth) {
   const chartTop = doc.y;
 
   // Calculate coordinate domain & range
-  const allX = [...points.map((p) => p.x), ...scatterPoints.map((p) => p.x)];
-  const allY = [...points.map((p) => p.y), ...scatterPoints.map((p) => p.y)];
-  const minX = Math.min(...allX);
-  const maxX = Math.max(...allX);
-  const minY = Math.min(...allY);
-  const maxY = Math.max(...allY);
-
-  const rangeX = maxX - minX || 1;
-  const rangeY = maxY - minY || 1;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const { x, y } of [...validPoints, ...scatterPoints]) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
 
   // Draw chart background frame
   doc
@@ -406,8 +418,8 @@ function renderVectorChart(doc, graphData, pageWidth) {
     .fillAndStroke('#f8fafc', '#cbd5e1');
 
   // Helper coordinate mapper
-  const mapX = (x) => chartLeft + 25 + ((x - minX) / rangeX) * (chartWidth - 45);
-  const mapY = (y) => chartTop + chartHeight - 20 - ((y - minY) / rangeY) * (chartHeight - 35);
+  const mapX = (x) => chartLeft + 25 + chartFraction(x, minX, maxX) * (chartWidth - 45);
+  const mapY = (y) => chartTop + chartHeight - 20 - chartFraction(y, minY, maxY) * (chartHeight - 35);
 
   // Draw zero-axis lines if within range
   if (minY <= 0 && maxY >= 0) {
@@ -420,13 +432,20 @@ function renderVectorChart(doc, graphData, pageWidth) {
       .stroke();
   }
 
-  // Draw sampled curve line
-  if (points.length >= 2) {
+  if (validPoints.length >= 2) {
     doc.save();
     doc.strokeColor('#2563eb').lineWidth(1.5);
-    doc.moveTo(mapX(points[0].x), mapY(points[0].y));
-    for (let i = 1; i < points.length; i++) {
-      doc.lineTo(mapX(points[i].x), mapY(points[i].y));
+    let hasPrevious = false;
+    for (const point of points) {
+      if (!point) {
+        hasPrevious = false;
+        continue;
+      }
+      const x = mapX(point.x);
+      const y = mapY(point.y);
+      if (hasPrevious) doc.lineTo(x, y);
+      else doc.moveTo(x, y);
+      hasPrevious = true;
     }
     doc.stroke();
     doc.restore();

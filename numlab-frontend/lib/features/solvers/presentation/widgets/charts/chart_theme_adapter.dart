@@ -9,7 +9,7 @@ import 'package:numlab_frontend/core/theme/app_typography.dart';
 abstract final class ChartThemeAdapter {
   /// Formats a numeric axis value for concise, human-readable display.
   static String formatAxisNumber(double value) {
-    if (value.abs() < 1e-12) return '0';
+    if (value == 0) return '0';
     if (value.abs() >= 10000 || (value.abs() < 0.001 && value != 0)) {
       return value.toStringAsExponential(2).replaceAll('e+', 'e');
     }
@@ -25,7 +25,7 @@ abstract final class ChartThemeAdapter {
 
   /// Formats a tooltip coordinate value with higher precision for inspection.
   static String formatTooltipNumber(double value) {
-    if (value.abs() < 1e-12) return '0';
+    if (value == 0) return '0';
     if (value.abs() >= 100000 || (value.abs() < 0.0001 && value != 0)) {
       return value.toStringAsExponential(3).replaceAll('e+', 'e');
     }
@@ -71,10 +71,13 @@ abstract final class ChartThemeAdapter {
   /// Builds theme-aware axis title metadata.
   static FlTitlesData buildTitlesData(
     BuildContext context, {
+    bool workspaceStyle = false,
     double? minX,
     double? maxX,
     double? minY,
     double? maxY,
+    String xAxisLabel = 'x',
+    String yAxisLabel = 'y',
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textColor = isDark
@@ -83,16 +86,22 @@ abstract final class ChartThemeAdapter {
 
     final titleStyle = AppTypography.labelSmall.copyWith(
       color: textColor,
-      fontSize: 10,
+      fontSize: workspaceStyle ? null : 10,
     );
 
     return FlTitlesData(
       topTitles: const AxisTitles(),
       rightTitles: const AxisTitles(),
       bottomTitles: AxisTitles(
+        axisNameWidget: Text(xAxisLabel, style: titleStyle),
+        axisNameSize: 24 * MediaQuery.textScalerOf(context).scale(1),
         sideTitles: SideTitles(
           showTitles: true,
-          reservedSize: 26,
+          minIncluded: !workspaceStyle,
+          maxIncluded: !workspaceStyle,
+          reservedSize: workspaceStyle
+              ? 32 * MediaQuery.textScalerOf(context).scale(1)
+              : 26,
           getTitlesWidget: (value, meta) {
             // Avoid drawing outside graph boundaries
             if (minX != null && value < minX) return const SizedBox.shrink();
@@ -109,9 +118,15 @@ abstract final class ChartThemeAdapter {
         ),
       ),
       leftTitles: AxisTitles(
+        axisNameWidget: Text(yAxisLabel, style: titleStyle),
+        axisNameSize: 24 * MediaQuery.textScalerOf(context).scale(1),
         sideTitles: SideTitles(
           showTitles: true,
-          reservedSize: 42,
+          minIncluded: !workspaceStyle,
+          maxIncluded: !workspaceStyle,
+          reservedSize: workspaceStyle
+              ? 64 * MediaQuery.textScalerOf(context).scale(1)
+              : 42,
           getTitlesWidget: (value, meta) {
             if (minY != null && value < minY) return const SizedBox.shrink();
             if (maxY != null && value > maxY) return const SizedBox.shrink();

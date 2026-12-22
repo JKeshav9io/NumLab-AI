@@ -24,12 +24,12 @@ function solveNewtonForwardInterpolation(params) {
   const points = sortPoints(params.points);
   const matrix = buildForwardDifferenceMatrix(points);
   const differenceTable = buildDifferenceTable(points, matrix);
-  const predictedY = evaluateNewtonForwardFromMatrix(points, matrix, targetX);
   const warnings = [
     ...buildRangeWarnings(points, targetX),
     ...buildPreferenceWarnings(points, targetX, 'newton-forward'),
   ];
   const iterations = buildNewtonForwardSteps(points, matrix, targetX);
+  const { predictedY } = iterations.at(-1);
 
   return buildResult({
     method: 'Newton Forward Interpolation',

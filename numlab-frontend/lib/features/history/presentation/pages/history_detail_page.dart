@@ -2,26 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:numlab_frontend/core/router/app_router.dart';
-import 'package:numlab_frontend/core/theme/app_colors.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
-import 'package:numlab_frontend/core/theme/app_typography.dart';
+import 'package:numlab_frontend/core/theme/app_semantic_colors.dart';
 import 'package:numlab_frontend/features/history/domain/entities/history_run.dart';
 import 'package:numlab_frontend/features/history/presentation/bloc/bloc.dart';
-import 'package:numlab_frontend/features/reports/presentation/widgets/report_actions.dart';
-import 'package:numlab_frontend/features/solvers/domain/entities/solver_explanation.dart';
-import 'package:numlab_frontend/features/solvers/domain/entities/solver_result.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_explanation_view.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_result_view.dart';
+import 'package:numlab_frontend/features/history/presentation/widgets/history_detail_content.dart';
 import 'package:numlab_frontend/injection_container.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
-/// Screen displaying the complete result and execution details of a historical calculation.
-///
-/// Features:
-/// - Reuses the existing [SolverResultView] presentation component.
-/// - Fetches full historical run payload using [HistoryBloc].
-/// - Converts the historical run entity into a domain [SolverResult].
-/// - Retains persisted graph data and attached AI pedagogical explanations.
-/// - Provides standard loading, error with retry, and back navigation.
+/// Read-only historical calculation with the existing route and BLoC lifetime.
 class HistoryDetailPage extends StatelessWidget {
   const HistoryDetailPage({
     required this.runId,
@@ -69,10 +57,11 @@ class HistoryDetailPage extends StatelessWidget {
     // Fallback if GetIt is uninitialized in standalone router tests
     return Scaffold(
       key: const Key('history_detail_screen'),
-      appBar: AppBar(
-        title: const Text('Calculation Detail'),
+      appBar: AppAppBar(
+        title: 'Calculation Detail',
         leading: IconButton(
           key: const Key('history_detail_back_button'),
+          tooltip: 'Back to history',
           icon: const Icon(Icons.arrow_back),
           onPressed: () => _navigateBack(context),
         ),
@@ -136,45 +125,20 @@ class _HistoryDetailPageViewState extends State<_HistoryDetailPageView> {
     }
   }
 
-  Widget _buildRunResult(HistoryRun run) {
-    final result = run.toSolverResult();
-    final original = run.outputPayload['explanation'];
-    // The legacy conversion uses attached AI text only when deterministic
-    // explanation text is absent. Preserve both when the API supplies both.
-    final hasOriginal =
-        original is Map || (original is String && original.isNotEmpty);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SolverResultView(
-            key: const Key('history_detail_solver_result_view'),
-            result: result,
-          ),
-          if (hasOriginal && run.aiExplanations.isNotEmpty)
-            SolverExplanationView(
-              key: const Key('history_saved_ai_explanation'),
-              title: 'Saved AI Explanation',
-              explanation: SolverExplanation(
-                summary: run.aiExplanations.first.responseText,
-                steps: const [],
-              ),
-            ),
-          ReportActions(run: run),
-        ],
-      ),
-    );
-  }
+  Widget _buildRunResult(HistoryRun run) => HistoryDetailContent(
+    key: ValueKey(run.id),
+    run: run,
+  );
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       key: const Key('history_detail_screen'),
-      appBar: AppBar(
-        title: const Text('Calculation Detail'),
+      appBar: AppAppBar(
+        title: 'Calculation Detail',
         leading: IconButton(
           key: const Key('history_detail_back_button'),
+          tooltip: 'Back to history',
           icon: const Icon(Icons.arrow_back),
           onPressed: () => HistoryDetailPage._navigateBack(context),
         ),
@@ -195,36 +159,20 @@ class _HistoryDetailPageViewState extends State<_HistoryDetailPageView> {
             builder: (context, state) {
               // 0. Invalid run ID guard
               if (widget.runId.trim().isEmpty) {
-                return Center(
+                return SingleChildScrollView(
                   key: const Key('history_detail_invalid_id_view'),
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.error_outline,
-                          size: 48,
-                          color: AppColors.error,
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        const Text(
-                          'Invalid calculation ID.',
-                          key: Key('history_detail_invalid_id_message'),
-                          textAlign: TextAlign.center,
-                          style: AppTypography.bodyLarge,
-                        ),
-                        const SizedBox(height: AppSpacing.lg),
-                        ElevatedButton.icon(
-                          key: const Key(
-                            'history_detail_back_to_history_button',
-                          ),
-                          onPressed: () =>
-                              HistoryDetailPage._navigateBack(context),
-                          icon: const Icon(Icons.arrow_back),
-                          label: const Text('Back to History'),
-                        ),
-                      ],
+                  child: Center(
+                    child: AppStatePanel(
+                      title: 'Invalid calculation ID.',
+                      message: 'Open a saved calculation from History.',
+                      status: AppStatus.error,
+                      action: AppButton(
+                        key: const Key('history_detail_back_to_history_button'),
+                        label: 'Back to History',
+                        icon: Icons.arrow_back,
+                        onPressed: () =>
+                            HistoryDetailPage._navigateBack(context),
+                      ),
                     ),
                   ),
                 );
@@ -234,8 +182,9 @@ class _HistoryDetailPageViewState extends State<_HistoryDetailPageView> {
               if (state is HistoryDetailLoading &&
                   state.runId == widget.runId) {
                 return const Center(
-                  child: CircularProgressIndicator(
+                  child: AppLoadingIndicator(
                     key: Key('history_detail_loading_indicator'),
+                    label: 'Loading calculation details...',
                   ),
                 );
               }
@@ -255,37 +204,21 @@ class _HistoryDetailPageViewState extends State<_HistoryDetailPageView> {
 
               // 4. Error state
               if (state is HistoryError) {
-                return Center(
+                return SingleChildScrollView(
                   key: const Key('history_detail_error_view'),
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.error_outline,
-                          size: 48,
-                          color: AppColors.error,
+                  child: Center(
+                    child: AppStatePanel(
+                      title: 'Failed to load calculation',
+                      message: state.message,
+                      status: AppStatus.error,
+                      action: AppButton(
+                        key: const Key('history_detail_retry_button'),
+                        label: 'Retry',
+                        icon: Icons.refresh,
+                        onPressed: () => context.read<HistoryBloc>().add(
+                          HistoryRunRequested(widget.runId),
                         ),
-                        const SizedBox(height: AppSpacing.md),
-                        Text(
-                          state.message,
-                          key: const Key('history_detail_error_message'),
-                          textAlign: TextAlign.center,
-                          style: AppTypography.bodyLarge,
-                        ),
-                        const SizedBox(height: AppSpacing.lg),
-                        ElevatedButton.icon(
-                          key: const Key('history_detail_retry_button'),
-                          onPressed: () {
-                            context.read<HistoryBloc>().add(
-                              HistoryRunRequested(widget.runId),
-                            );
-                          },
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('Retry'),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 );
@@ -293,8 +226,9 @@ class _HistoryDetailPageViewState extends State<_HistoryDetailPageView> {
 
               // Default fallback: initial loading indicator
               return const Center(
-                child: CircularProgressIndicator(
+                child: AppLoadingIndicator(
                   key: Key('history_detail_loading_indicator'),
+                  label: 'Loading calculation details...',
                 ),
               );
             },

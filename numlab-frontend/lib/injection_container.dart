@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get_it/get_it.dart';
@@ -21,6 +23,9 @@ import 'package:numlab_frontend/features/history/data/repositories/repositories.
 import 'package:numlab_frontend/features/history/domain/repositories/repositories.dart';
 import 'package:numlab_frontend/features/history/domain/usecases/usecases.dart';
 import 'package:numlab_frontend/features/history/presentation/bloc/bloc.dart';
+import 'package:numlab_frontend/features/profile/data/repositories/preferences_repository_impl.dart';
+import 'package:numlab_frontend/features/profile/domain/repositories/preferences_repository.dart';
+import 'package:numlab_frontend/features/profile/presentation/bloc/preferences_bloc.dart';
 import 'package:numlab_frontend/features/reports/data/datasources/report_remote_data_source.dart';
 import 'package:numlab_frontend/features/reports/data/repositories/report_repository_impl.dart';
 import 'package:numlab_frontend/features/reports/domain/repositories/report_repository.dart';
@@ -44,6 +49,10 @@ final GetIt sl = GetIt.instance;
 Future<void> initDependencies() async {
   // 1. Core Utilities & Logging
   sl
+    ..registerSingleton<StreamController<void>>(
+      StreamController<void>.broadcast(),
+      dispose: (controller) => controller.close(),
+    )
     ..registerLazySingleton<Logger>(
       () => Logger(
         printer: PrettyPrinter(
@@ -63,13 +72,20 @@ Future<void> initDependencies() async {
     ..registerLazySingleton<SecureStorageService>(
       () => SecureStorageServiceImpl(storage: sl<FlutterSecureStorage>()),
     )
+    ..registerLazySingleton<PreferencesRepository>(
+      () => PreferencesRepositoryImpl(storage: sl<FlutterSecureStorage>()),
+    )
+    ..registerLazySingleton<PreferencesBloc>(
+      () => PreferencesBloc(repository: sl<PreferencesRepository>()),
+      dispose: (bloc) => bloc.close(),
+    )
     // 3. Network Layer
     ..registerLazySingleton<Dio>(
       () => DioClient.create(
         secureStorageService: sl<SecureStorageService>(),
         onSessionRevoked: () {
           if (sl.isRegistered<AuthBloc>()) {
-            sl<AuthBloc>().add(const AuthSessionRevoked());
+            sl<AuthBloc>().notifySessionRevoked();
           }
         },
       ),
@@ -99,6 +115,9 @@ Future<void> initDependencies() async {
     ..registerLazySingleton<GetCurrentUserUseCase>(
       () => GetCurrentUserUseCase(sl<AuthRepository>()),
     )
+    ..registerLazySingleton<UpdateUserNameUseCase>(
+      () => UpdateUserNameUseCase(sl<AuthRepository>()),
+    )
     ..registerLazySingleton<AuthBloc>(
       () => AuthBloc(
         secureStorageService: sl<SecureStorageService>(),
@@ -108,6 +127,13 @@ Future<void> initDependencies() async {
         logoutUseCase: sl<LogoutUseCase>(),
         logoutAllUseCase: sl<LogoutAllUseCase>(),
         getCurrentUserUseCase: sl<GetCurrentUserUseCase>(),
+        updateUserNameUseCase: sl<UpdateUserNameUseCase>(),
+        onSessionChanging: () {
+          sl<Dio>().interceptors
+              .whereType<AuthInterceptor>()
+              .single
+              .invalidateSession();
+        },
         onSessionStarted: () {
           for (final interceptor
               in sl<Dio>().interceptors.whereType<AuthInterceptor>()) {
@@ -128,6 +154,7 @@ Future<void> initDependencies() async {
       () => SolverRepositoryImpl(
         remoteDataSource: sl<SolverRemoteDataSource>(),
         secureStorageService: sl<SecureStorageService>(),
+        onRunSaved: () => sl<StreamController<void>>().add(null),
       ),
     )
     ..registerLazySingleton<ExecuteSolverUseCase>(
@@ -157,6 +184,7 @@ Future<void> initDependencies() async {
       () => HistoryBloc(
         getHistoryRunsUseCase: sl<GetHistoryRunsUseCase>(),
         getHistoryRunByIdUseCase: sl<GetHistoryRunByIdUseCase>(),
+        historyChanges: sl<StreamController<void>>().stream,
       ),
     )
     // 8. Explanations Feature (Data, Domain & Presentation)

@@ -61,7 +61,21 @@ final class AuthGetCurrentUserRequested extends AuthEvent {
   const AuthGetCurrentUserRequested();
 }
 
+final class AuthNameUpdateRequested extends AuthEvent {
+  const AuthNameUpdateRequested(this.name);
+  final String name;
+  @override
+  bool get stringify => false;
+  @override
+  List<Object?> get props => [name];
+}
+
 /// Dispatched when the network interceptor reports an invalid or revoked session.
 final class AuthSessionRevoked extends AuthEvent {
-  const AuthSessionRevoked();
+  const AuthSessionRevoked({this.clearedGeneration});
+
+  final int? clearedGeneration;
+
+  @override
+  List<Object?> get props => [clearedGeneration];
 }

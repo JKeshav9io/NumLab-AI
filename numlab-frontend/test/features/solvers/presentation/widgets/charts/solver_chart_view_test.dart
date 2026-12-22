@@ -36,7 +36,7 @@ void main() {
       expect(ChartThemeAdapter.formatAxisNumber(2), '2');
       expect(ChartThemeAdapter.formatAxisNumber(0), '0');
       expect(ChartThemeAdapter.formatAxisNumber(0), '0');
-      expect(ChartThemeAdapter.formatAxisNumber(1e-13), '0');
+      expect(ChartThemeAdapter.formatAxisNumber(1e-13), '1.00e-13');
       expect(ChartThemeAdapter.formatAxisNumber(1.5), '1.5');
       expect(ChartThemeAdapter.formatAxisNumber(-3.25), '-3.25');
       expect(ChartThemeAdapter.formatAxisNumber(100000), '1.00e5');

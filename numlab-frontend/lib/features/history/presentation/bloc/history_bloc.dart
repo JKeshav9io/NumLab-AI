@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:numlab_frontend/features/history/domain/usecases/usecases.dart';
 import 'package:numlab_frontend/features/history/presentation/bloc/history_event.dart';
@@ -8,6 +10,7 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
   HistoryBloc({
     required GetHistoryRunsUseCase getHistoryRunsUseCase,
     required GetHistoryRunByIdUseCase getHistoryRunByIdUseCase,
+    Stream<void>? historyChanges,
   }) : _getHistoryRunsUseCase = getHistoryRunsUseCase,
        _getHistoryRunByIdUseCase = getHistoryRunByIdUseCase,
        super(const HistoryInitial()) {
@@ -15,12 +18,16 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
     on<HistoryRefreshRequested>(_onRefreshRequested);
     on<HistoryLoadMoreRequested>(_onLoadMoreRequested);
     on<HistoryRunRequested>(_onRunRequested);
+    _historySubscription = historyChanges?.listen(
+      (_) => add(const HistoryRefreshRequested(force: true)),
+    );
   }
 
   final GetHistoryRunsUseCase _getHistoryRunsUseCase;
   final GetHistoryRunByIdUseCase _getHistoryRunByIdUseCase;
 
   int _requestVersion = 0;
+  StreamSubscription<void>? _historySubscription;
 
   Future<void> _onLoadRequested(
     HistoryLoadRequested event,
@@ -96,6 +103,7 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
       (failure) => emit(
         HistoryError(
           failure: failure,
+          operation: HistoryOperation.refresh,
           runs: existingRuns,
           pagination: existingPagination,
         ),
@@ -151,6 +159,7 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
       (failure) => emit(
         HistoryError(
           failure: failure,
+          operation: HistoryOperation.loadMore,
           runs: existingRuns,
           pagination: pagination,
         ),
@@ -234,8 +243,9 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
   }
 
   @override
-  Future<void> close() {
+  Future<void> close() async {
     _requestVersion++;
+    await _historySubscription?.cancel();
     return super.close();
   }
 }

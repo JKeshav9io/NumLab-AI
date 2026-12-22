@@ -2,7 +2,8 @@
 
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const { generateSolverReportBuffer } = require('../modules/reports/report.service');
+const { buffer } = require('node:stream/consumers');
+const { createSolverReportStream } = require('../modules/reports/report.service');
 
 const runId = '00000000-0000-4000-8000-000000000001';
 const longTitle = 'Bisection Method - ' + 'A detailed numerical convergence analysis '.repeat(7).trim();
@@ -21,7 +22,7 @@ function reportRun({ rows = 0, title = 'Bisection Method', explanation = '' } = 
       iterations: Array.from({ length: rows }, (_, index) => ({ iteration: index + 1, root: 2 })),
       warnings: [],
     },
-    aiExplanations: explanation ? [{ focusMode: 'steps', responseText: explanation }] : [],
+    latestExplanation: explanation ? { focusMode: 'steps', responseText: explanation } : null,
   };
 }
 
@@ -61,7 +62,7 @@ describe('Generated PDF report layout', () => {
     ];
     const input = [];
     for (const fixture of fixtures) {
-      const bytes = await generateSolverReportBuffer(fixture.run);
+      const bytes = await buffer(createSolverReportStream(fixture.run));
       input.push({ name: fixture.name, pdf: bytes.toString('base64') });
     }
     reports = Object.fromEntries(JSON.parse(execFileSync(process.execPath, [

@@ -3,7 +3,7 @@
 const userRepository = require('../../db/repositories/userRepository');
 const solverRunRepository = require('../../db/repositories/solverRunRepository');
 const { sanitizeUser } = require('../auth/auth.service');
-const { validateHistoryQuery, validateRunIdParam } = require('./users.validator');
+const { validateHistoryQuery, validateExplanationPage, validateRunIdParam, validateNameUpdate } = require('./users.validator');
 const { sendSuccess } = require('../../common/utils');
 const { AppError, errorCodes } = require('../../common/errors');
 
@@ -50,18 +50,33 @@ async function getHistory(req, res) {
  */
 async function getRunById(req, res) {
   const { runId } = validateRunIdParam(req.params);
-  const run = await solverRunRepository.findById(runId);
+  const page = validateExplanationPage(req.query);
+  const run = await solverRunRepository.findOwnedRun(runId, req.user.id, page);
 
   // Return 404 if not found or if the run belongs to a different user (prevents enumeration)
-  if (!run || run.userId !== req.user.id) {
+  if (!run) {
     throw new AppError('Solver run not found', 404, errorCodes.NOT_FOUND);
   }
 
-  return sendSuccess(res, { run }, req.id, 200);
+  if (!page) return sendSuccess(res, { run }, req.id, 200);
+
+  const hasMore = run.aiExplanations.length > page.limit;
+  const aiExplanations = run.aiExplanations.slice(0, page.limit);
+  return sendSuccess(res, {
+    run: { ...run, aiExplanations },
+    explanationPagination: { ...page, hasMore },
+  }, req.id, 200);
+}
+
+async function updateName(req, res) {
+  const { name } = validateNameUpdate(req.body);
+  const user = await userRepository.updateName(req.user.id, name);
+  return sendSuccess(res, sanitizeUser(user), req.id, 200);
 }
 
 module.exports = {
   getMe,
   getHistory,
   getRunById,
+  updateName,
 };

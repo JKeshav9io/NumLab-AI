@@ -301,8 +301,14 @@ void main() {
           ),
         );
 
-        expect(find.text('Method: RK4 ODE Solver'), findsOneWidget);
-        expect(find.text('Time: 12 ms'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('RK4 ODE Solver'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Time: 12 ms'), findsNothing);
         expect(find.text('5000 points'), findsOneWidget);
         expect(find.byType(SolverChartView), findsOneWidget);
         expect(find.byType(LineChart), findsOneWidget);

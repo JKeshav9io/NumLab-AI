@@ -307,6 +307,7 @@ void main() {
               ),
               HistoryError(
                 failure: networkFailure,
+                operation: HistoryOperation.refresh,
                 runs: [tRun1, tRun2],
                 pagination: tPaginationPage1,
               ),
@@ -476,6 +477,7 @@ void main() {
             ),
             HistoryError(
               failure: serverError,
+              operation: HistoryOperation.loadMore,
               runs: [tRun1, tRun2],
               pagination: tPaginationPage1,
             ),

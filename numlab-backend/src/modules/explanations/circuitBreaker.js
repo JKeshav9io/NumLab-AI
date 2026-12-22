@@ -22,6 +22,8 @@ class CircuitBreaker {
     this.state = 'CLOSED'; // 'CLOSED' | 'OPEN' | 'HALF_OPEN'
     this.consecutiveFailures = 0;
     this.lastFailureTime = null;
+    this.epoch = 0;
+    this.probeActive = false;
   }
 
   /**
@@ -49,6 +51,7 @@ class CircuitBreaker {
     if (oldState === newState) return;
 
     this.state = newState;
+    this.epoch++;
     logger.warn(
       {
         circuit: this.name,
@@ -69,7 +72,7 @@ class CircuitBreaker {
   async execute(action) {
     const currentState = this.getState();
 
-    if (currentState === 'OPEN') {
+    if (currentState === 'OPEN' || (currentState === 'HALF_OPEN' && this.probeActive)) {
       const cooldownRemainingMs = Math.max(
         0,
         this.cooldownMs - (Date.now() - (this.lastFailureTime || 0))
@@ -80,23 +83,28 @@ class CircuitBreaker {
         502,
         errorCodes.AI_SERVICE_ERROR,
         {
-          circuitState: 'OPEN',
+          circuitState: currentState,
           cooldownRemainingMs,
         }
       );
     }
 
+    const probe = currentState === 'HALF_OPEN';
+    const epoch = this.epoch;
+    if (probe) this.probeActive = true;
     try {
-      const result = await action();
-      this.recordSuccess();
+      const result = await action({ probe });
+      if (this.epoch === epoch) this.recordSuccess();
       return result;
     } catch (err) {
       // Only count system/network/5xx errors towards circuit failure threshold
       // (Do NOT trip the breaker on 4xx user validation errors)
-      if (this.isProviderFailure(err)) {
+      if (this.epoch === epoch && this.isProviderFailure(err)) {
         this.recordFailure();
       }
       throw err;
+    } finally {
+      if (probe && this.epoch === epoch) this.probeActive = false;
     }
   }
 
@@ -105,6 +113,7 @@ class CircuitBreaker {
    */
   recordSuccess() {
     if (this.state === 'HALF_OPEN') {
+      this.probeActive = false;
       this.consecutiveFailures = 0;
       this.transitionTo('CLOSED');
     } else if (this.state === 'CLOSED') {
@@ -120,6 +129,7 @@ class CircuitBreaker {
     this.lastFailureTime = Date.now();
 
     if (this.state === 'HALF_OPEN') {
+      this.probeActive = false;
       this.transitionTo('OPEN');
     } else if (this.state === 'CLOSED' && this.consecutiveFailures >= this.failureThreshold) {
       this.transitionTo('OPEN');
@@ -133,7 +143,9 @@ class CircuitBreaker {
    */
   isProviderFailure(err) {
     if (err instanceof AppError) {
-      // 5xx status codes or AI_SERVICE_ERROR represent upstream provider failure
+      if (Number.isInteger(err.details?.status)) {
+        return err.details.status === 429 || err.details.status >= 500;
+      }
       return err.statusCode >= 500;
     }
     // Generic errors / network exceptions
@@ -147,6 +159,8 @@ class CircuitBreaker {
     this.state = 'CLOSED';
     this.consecutiveFailures = 0;
     this.lastFailureTime = null;
+    this.probeActive = false;
+    this.epoch++;
   }
 }
 

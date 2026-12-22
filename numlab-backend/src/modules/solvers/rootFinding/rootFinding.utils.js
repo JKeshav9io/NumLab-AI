@@ -1,25 +1,12 @@
 'use strict';
 
-const { evaluateAt } = require('../../../common/utils/mathParser');
+const { sampleFunctionGraph } = require('../../../common/utils/mathParser');
 const round = require('../../../common/utils/round');
 
-const DEFAULT_GRAPH_POINT_COUNT = 80;
-
-function buildFunctionGraphData(compiled, minX, maxX, pointCount = DEFAULT_GRAPH_POINT_COUNT) {
-  const points = [];
+function buildFunctionGraphData(compiled, minX, maxX) {
   const start = minX === maxX ? minX - 1 : minX;
   const end = minX === maxX ? maxX + 1 : maxX;
-  const step = (end - start) / pointCount;
-
-  for (let i = 0; i <= pointCount; i++) {
-    const x = i === pointCount ? end : start + step * i;
-    points.push({
-      x: round(x),
-      y: round(evaluateAt(compiled, { x })),
-    });
-  }
-
-  return points;
+  return sampleFunctionGraph(compiled, start, end);
 }
 
 function buildExplanation(methodName, status, iterationsUsed, reason, steps, options = {}) {
@@ -45,7 +32,7 @@ function buildResult({ method, status, input, iterations, finalAnswer, explanati
     status,
     input,
     iterations,
-    finalAnswer,
+    finalAnswer: { ...finalAnswer, residual: Math.abs(finalAnswer.functionValue) },
     explanation,
     graphData,
     warnings,

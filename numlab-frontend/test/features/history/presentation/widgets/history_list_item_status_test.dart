@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:numlab_frontend/core/theme/app_colors.dart';
+import 'package:numlab_frontend/core/theme/theme.dart';
 import 'package:numlab_frontend/features/history/data/models/history_run_model.dart';
 import 'package:numlab_frontend/features/history/presentation/widgets/history_list_item.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 HistoryRunModel _run({
   Map<String, dynamic> summary = const {},
@@ -21,7 +22,7 @@ Future<void> _pump(
   bool dark = false,
 }) => tester.pumpWidget(
   MaterialApp(
-    theme: dark ? ThemeData.dark() : ThemeData.light(),
+    theme: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
     home: Scaffold(
       body: HistoryListItem(run: run, onTap: () {}),
     ),
@@ -51,7 +52,7 @@ void main() {
     final context = tester.element(find.byType(HistoryListItem));
     expect(
       _statusLabel(tester).style?.color,
-      Theme.of(context).colorScheme.onSurfaceVariant,
+      AppSemanticColors.of(context).info.foreground,
     );
   });
 
@@ -65,7 +66,12 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('FAILED'), findsOneWidget);
       expect(find.text('COMPLETED'), findsNothing);
-      expect(_statusLabel(tester).style?.color, AppColors.error);
+      expect(
+        _statusLabel(tester).style?.color,
+        AppSemanticColors.of(
+          tester.element(find.byType(HistoryListItem)),
+        ).error.foreground,
+      );
     },
   );
 
@@ -77,7 +83,6 @@ void main() {
       'unknown',
       'unsuccessful',
       'completed_with_errors',
-      'converged',
     ]) {
       testWidgets('status "$status" stays neutral in dark=$dark', (
         tester,
@@ -87,22 +92,48 @@ void main() {
         final context = tester.element(find.byType(HistoryListItem));
         expect(
           _statusLabel(tester).style?.color,
-          Theme.of(context).colorScheme.onSurfaceVariant,
+          AppSemanticColors.of(context).info.foreground,
         );
         expect(find.text('COMPLETED'), findsNothing);
         expect(tester.takeException(), isNull);
       });
     }
 
-    testWidgets('an explicit completed status is green in dark=$dark', (
-      tester,
-    ) async {
-      await _pump(tester, _run(summary: {'status': ' completed '}), dark: dark);
+    testWidgets(
+      'completed status does not infer numerical convergence in dark=$dark',
+      (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          _run(summary: {'status': ' completed '}),
+          dark: dark,
+        );
 
-      expect(find.text('COMPLETED'), findsOneWidget);
-      expect(_statusLabel(tester).style?.color, AppColors.success);
-      expect(tester.takeException(), isNull);
-    });
+        expect(
+          find.textContaining(RegExp(r'^\s*COMPLETED\s*$')),
+          findsOneWidget,
+        );
+        expect(find.text('CONVERGED'), findsNothing);
+        expect(
+          _statusLabel(tester).style?.color,
+          AppSemanticColors.of(
+            tester.element(find.byType(HistoryListItem)),
+          ).info.foreground,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'an explicit converged result uses the current success role in dark=$dark',
+      (tester) async {
+        await _pump(tester, _run(summary: {'status': 'converged'}), dark: dark);
+        expect(find.text('CONVERGED'), findsNothing);
+        expect(find.byType(AppBadge), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('legacy failed output retains failure styling in dark=$dark', (
       tester,
@@ -110,7 +141,12 @@ void main() {
       await _pump(tester, _run(output: {'status': 'failed'}), dark: dark);
 
       expect(find.text('FAILED'), findsOneWidget);
-      expect(_statusLabel(tester).style?.color, AppColors.error);
+      expect(
+        _statusLabel(tester).style?.color,
+        AppSemanticColors.of(
+          tester.element(find.byType(HistoryListItem)),
+        ).error.foreground,
+      );
     });
   }
 }

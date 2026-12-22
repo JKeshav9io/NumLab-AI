@@ -9,6 +9,7 @@ class UserModel extends User {
     required super.createdAt,
     super.lastLoginAt,
     super.updatedAt,
+    super.name,
   });
 
   /// Factory constructor to parse from backend user JSON map.
@@ -16,6 +17,7 @@ class UserModel extends User {
     return UserModel(
       id: json['id'] as String,
       email: json['email'] as String,
+      name: json['name'] as String?,
       emailVerified: json['emailVerified'] as bool? ?? false,
       createdAt: DateTime.parse(json['createdAt'] as String),
       lastLoginAt: json['lastLoginAt'] != null
@@ -44,6 +46,7 @@ class UserModel extends User {
     return UserModel(
       id: user.id,
       email: user.email,
+      name: user.name,
       emailVerified: user.emailVerified,
       createdAt: user.createdAt,
       lastLoginAt: user.lastLoginAt,
@@ -56,6 +59,7 @@ class UserModel extends User {
     return User(
       id: id,
       email: email,
+      name: name,
       emailVerified: emailVerified,
       createdAt: createdAt,
       lastLoginAt: lastLoginAt,
@@ -67,6 +71,7 @@ class UserModel extends User {
     return <String, dynamic>{
       'id': id,
       'email': email,
+      if (name != null) 'name': name,
       'emailVerified': emailVerified,
       'createdAt': createdAt.toIso8601String(),
       if (lastLoginAt != null) 'lastLoginAt': lastLoginAt!.toIso8601String(),

@@ -6,7 +6,13 @@ import 'package:go_router/go_router.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/auth/presentation/screens/screens.dart';
 import 'package:numlab_frontend/features/history/presentation/pages/pages.dart';
+import 'package:numlab_frontend/features/profile/presentation/bloc/preferences_bloc.dart';
 import 'package:numlab_frontend/features/profile/presentation/profile_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/about_numlab_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/account_information_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/edit_name_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/help_support_screen.dart';
+import 'package:numlab_frontend/features/profile/presentation/screens/preferences_screen.dart';
 import 'package:numlab_frontend/features/reports/presentation/pages/report_preview_page.dart';
 import 'package:numlab_frontend/features/solvers/domain/models/models.dart';
 import 'package:numlab_frontend/features/solvers/presentation/bloc/bloc.dart';
@@ -16,12 +22,19 @@ import 'package:numlab_frontend/injection_container.dart';
 /// Central application route constants and path utilities.
 abstract final class AppRoutes {
   static const String home = '/';
+
+  static const String explorer = '/explore';
   static const String login = '/login';
   static const String register = '/register';
   static const String solverPrefix = '/solver';
   static const String workspacePrefix = '/workspace';
   static const String history = '/history';
   static const String profile = '/profile';
+  static const String accountInformation = '$profile/account';
+  static const String editName = '$accountInformation/edit-name';
+  static const String preferences = '$profile/preferences';
+  static const String help = '$profile/help';
+  static const String about = '$profile/about';
 
   /// Builds a history detail path for the specified [runId].
   static String historyDetail(String runId) => '$history/$runId';
@@ -70,7 +83,7 @@ abstract final class AppRoutes {
 /// Bridges a [Stream] to a [ChangeNotifier] for GoRouter.refreshListenable.
 class GoRouterRefreshStream extends ChangeNotifier {
   GoRouterRefreshStream(Stream<dynamic> stream) {
-    _subscription = stream.asBroadcastStream().listen(
+    _subscription = stream.listen(
       (_) => notifyListeners(),
     );
   }
@@ -95,6 +108,7 @@ class AppRouter {
       initialLocation: initialLocation ?? AppRoutes.home,
       refreshListenable: _refreshStream,
       redirect: _authGuardRedirect,
+      observers: [_historyObserver],
       routes: [
         GoRoute(
           path: AppRoutes.home,
@@ -103,33 +117,120 @@ class AppRouter {
             value: _authBloc,
             child: const HomeScreen(),
           ),
-        ),
-        GoRoute(
-          path: '${AppRoutes.workspacePrefix}/:categoryId',
-          name: 'workspace',
-          builder: (context, state) {
-            final categoryId = state.pathParameters['categoryId'] ?? '';
-            final methodId = state.uri.queryParameters['method'];
-            return BlocProvider<SolverFormBloc>(
-              create: (_) => sl<SolverFormBloc>(),
-              child: SolverWorkspaceScreen(
-                categoryId: categoryId,
-                initialMethodId: methodId,
+          routes: [
+            GoRoute(
+              path: 'explore',
+              builder: (context, state) => BlocProvider.value(
+                value: _authBloc,
+                child: const HomeScreen(showExplorer: true),
               ),
-            );
-          },
-        ),
-        GoRoute(
-          path: '${AppRoutes.solverPrefix}/:solverId',
-          name: 'solver',
-          redirect: (context, state) {
-            final solverId = state.pathParameters['solverId'] ?? '';
-            final config = SolverMethodRegistry.getById(solverId);
-            if (config != null) {
-              return AppRoutes.workspace(config.category.id, config.id);
-            }
-            return AppRoutes.home;
-          },
+            ),
+            GoRoute(
+              path: 'workspace/:categoryId',
+              name: 'workspace',
+              builder: (context, state) {
+                final categoryId = state.pathParameters['categoryId'] ?? '';
+                final methodId = state.uri.queryParameters['method'];
+                return BlocProvider<SolverFormBloc>(
+                  create: (_) => sl<SolverFormBloc>(),
+                  child: SolverWorkspaceScreen(
+                    categoryId: categoryId,
+                    initialMethodId: methodId,
+                    preferredMethodId: sl.isRegistered<PreferencesBloc>()
+                        ? sl<PreferencesBloc>()
+                              .state
+                              .preferences
+                              .defaultMethodId
+                        : null,
+                  ),
+                );
+              },
+            ),
+            GoRoute(
+              path: 'solver/:solverId',
+              name: 'solver',
+              redirect: (context, state) {
+                final solverId = state.pathParameters['solverId'] ?? '';
+                final config = SolverMethodRegistry.getById(solverId);
+                if (config != null) {
+                  return AppRoutes.workspace(config.category.id, config.id);
+                }
+                return AppRoutes.home;
+              },
+            ),
+            GoRoute(
+              path: 'profile',
+              name: 'profile',
+              builder: (context, state) => BlocProvider.value(
+                value: _authBloc,
+                child: const ProfileScreen(),
+              ),
+              routes: [
+                GoRoute(
+                  path: 'account',
+                  builder: (context, state) => BlocProvider.value(
+                    value: _authBloc,
+                    child: const AccountInformationScreen(),
+                  ),
+                  routes: [
+                    GoRoute(
+                      path: 'edit-name',
+                      builder: (context, state) => BlocProvider.value(
+                        value: _authBloc,
+                        child: const EditNameScreen(),
+                      ),
+                    ),
+                  ],
+                ),
+                GoRoute(
+                  path: 'preferences',
+                  builder: (context, state) => BlocProvider.value(
+                    value: sl<PreferencesBloc>(),
+                    child: const PreferencesScreen(),
+                  ),
+                ),
+                GoRoute(
+                  path: 'help',
+                  builder: (context, state) => const HelpSupportScreen(),
+                ),
+                GoRoute(
+                  path: 'about',
+                  builder: (context, state) => const AboutNumlabScreen(),
+                ),
+              ],
+            ),
+            GoRoute(
+              path: 'history',
+              name: 'history',
+              builder: (context, state) =>
+                  HistoryPage(routeObserver: _historyObserver),
+              routes: [
+                GoRoute(
+                  path: ':runId',
+                  name: 'historyDetail',
+                  builder: (context, state) {
+                    final runId = state.pathParameters['runId'] ?? '';
+                    return HistoryDetailPage(runId: runId);
+                  },
+                  routes: [
+                    GoRoute(
+                      path: 'report',
+                      name: 'reportPreview',
+                      builder: (context, state) => BlocProvider.value(
+                        value: _authBloc,
+                        child: ReportPreviewPage(
+                          runId: state.pathParameters['runId'] ?? '',
+                          session: state.extra is ReportPreviewSession
+                              ? state.extra! as ReportPreviewSession
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
         ),
         GoRoute(
           path: AppRoutes.login,
@@ -147,44 +248,6 @@ class AppRouter {
             child: const RegisterScreen(),
           ),
         ),
-        GoRoute(
-          path: AppRoutes.profile,
-          name: 'profile',
-          builder: (context, state) => BlocProvider.value(
-            value: _authBloc,
-            child: const ProfileScreen(),
-          ),
-        ),
-        GoRoute(
-          path: AppRoutes.history,
-          name: 'history',
-          builder: (context, state) => const HistoryPage(),
-          routes: [
-            GoRoute(
-              path: ':runId',
-              name: 'historyDetail',
-              builder: (context, state) {
-                final runId = state.pathParameters['runId'] ?? '';
-                return HistoryDetailPage(runId: runId);
-              },
-              routes: [
-                GoRoute(
-                  path: 'report',
-                  name: 'reportPreview',
-                  builder: (context, state) => BlocProvider.value(
-                    value: _authBloc,
-                    child: ReportPreviewPage(
-                      runId: state.pathParameters['runId'] ?? '',
-                      session: state.extra is ReportPreviewSession
-                          ? state.extra! as ReportPreviewSession
-                          : null,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
       ],
       errorBuilder: (context, state) => Scaffold(
         body: Center(
@@ -195,6 +258,7 @@ class AppRouter {
   }
 
   final AuthBloc _authBloc;
+  final _historyObserver = RouteObserver<ModalRoute<dynamic>>();
   late final GoRouterRefreshStream _refreshStream;
   late final GoRouter _router;
 
@@ -202,6 +266,10 @@ class AppRouter {
 
   /// Route guard redirect handler that reacts to [AuthBloc] state changes.
   String? _authGuardRedirect(BuildContext context, GoRouterState state) {
+    if (state.uri.path == AppRoutes.home &&
+        state.uri.queryParameters['view'] == 'explore') {
+      return AppRoutes.explorer;
+    }
     final authState = _authBloc.state;
     final matchedLocation = state.matchedLocation;
 

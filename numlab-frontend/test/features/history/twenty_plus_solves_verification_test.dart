@@ -14,7 +14,7 @@ import 'package:numlab_frontend/features/history/domain/usecases/usecases.dart';
 import 'package:numlab_frontend/features/history/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/history/presentation/pages/pages.dart';
 import 'package:numlab_frontend/features/profile/presentation/profile_screen.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_result_view.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_result_summary.dart';
 
 class MockGetHistoryRunsUseCase extends Fake implements GetHistoryRunsUseCase {
   Future<Either<Failure, PaginatedHistory>> Function({
@@ -219,7 +219,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('profile_history_card')), findsOneWidget);
-        expect(find.text('Total Solves: 25'), findsOneWidget);
+        expect(find.text('25'), findsOneWidget);
       },
     );
 
@@ -353,10 +353,23 @@ void main() {
           find.byKey(const Key('history_detail_solver_result_view')),
           findsOneWidget,
         );
-        expect(find.byType(SolverResultView), findsOneWidget);
-        expect(find.text('Method: Bisection Method'), findsOneWidget);
-        expect(find.text('Root: 3.2'), findsOneWidget);
-        expect(find.text('Time: 32 ms'), findsOneWidget);
+        expect(find.byType(SolverResultSummary), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('Bisection Method'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('3.2'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Execution time: 32 ms'), findsNothing);
       },
     );
 
@@ -439,7 +452,7 @@ void main() {
         // 1. On Profile Screen: shows Total Solves: 25
         expect(find.byKey(const Key('profile_screen')), findsOneWidget);
         expect(find.byKey(const Key('profile_history_card')), findsOneWidget);
-        expect(find.text('Total Solves: 25'), findsOneWidget);
+        expect(find.text('25'), findsOneWidget);
 
         // 2. Tap View All to open /history
         await tester.ensureVisible(

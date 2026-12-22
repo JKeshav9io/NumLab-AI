@@ -20,7 +20,7 @@ void main() {
 
   test(
     'decodes only error bytes and retains exception, status, and headers',
-    () {
+    () async {
       final options = RequestOptions(
         path: '/reports/run',
         responseType: ResponseType.bytes,
@@ -38,7 +38,7 @@ void main() {
         ),
       );
       final handler = CapturingErrorHandler();
-      interceptor.onError(err, handler);
+      await interceptor.onError(err, handler);
       expect(handler.forwarded, same(err));
       expect(err.response!.data, envelope);
       expect(err.response!.statusCode, 401);
@@ -69,7 +69,7 @@ void main() {
     utf8.encode('{"success":false,"error":{"code":5,"message":[]}}'),
     envelope,
   ]) {
-    test('preserves malformed or already-decoded error body $body', () {
+    test('preserves malformed or already-decoded error body $body', () async {
       final options = RequestOptions(
         path: '/reports/run',
         responseType: ResponseType.bytes,
@@ -84,14 +84,14 @@ void main() {
         ),
       );
       final handler = CapturingErrorHandler();
-      interceptor.onError(err, handler);
+      await interceptor.onError(err, handler);
       expect(handler.forwarded, same(err));
       expect(err.response!.data, same(body));
       expect(err.response!.statusCode, 502);
     });
   }
 
-  test('does not change the JSON request error path', () {
+  test('does not change the JSON request error path', () async {
     final bytes = utf8.encode(jsonEncode(envelope));
     final options = RequestOptions(path: '/explain');
     final err = DioException(
@@ -104,7 +104,7 @@ void main() {
       ),
     );
     final handler = CapturingErrorHandler();
-    interceptor.onError(err, handler);
+    await interceptor.onError(err, handler);
     expect(handler.forwarded, same(err));
     expect(err.response!.data, same(bytes));
   });

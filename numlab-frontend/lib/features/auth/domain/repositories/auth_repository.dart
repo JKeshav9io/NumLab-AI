@@ -6,6 +6,8 @@ import 'package:numlab_frontend/features/auth/data/models/user_model.dart';
 
 /// Domain repository contract for authentication operations in NumLab AI.
 abstract interface class AuthRepository {
+  Future<Either<Failure, UserModel>> updateName(String name);
+
   /// Registers a user and returns [AuthResponseModel] on success or [Failure].
   Future<Either<Failure, AuthResponseModel>> register({
     required String email,

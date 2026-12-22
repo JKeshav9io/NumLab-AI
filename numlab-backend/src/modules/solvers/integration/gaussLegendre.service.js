@@ -1,5 +1,7 @@
 'use strict';
 
+const { requireProgress } = require('../solverWork');
+
 const {
   buildExplanation,
   buildFinalAnswer,
@@ -45,17 +47,24 @@ function solveGaussLegendre(params) {
     includeExplanation,
     includeGraphData,
   } = params;
-  const { compiled, evaluate } = compileIntegrand(params.equation);
-  const halfWidth = (upperBound - lowerBound) / 2;
-  const midpoint = (upperBound + lowerBound) / 2;
+  const width = upperBound - lowerBound;
+  const halfWidth = Number.isFinite(width) ? width / 2 : upperBound / 2 - lowerBound / 2;
+  const midpoint = lowerBound + halfWidth;
+  const message = 'Integration interval is too narrow to resolve the quadrature nodes';
+  requireProgress(0, halfWidth, message);
+  const { compiled, evaluate } = compileIntegrand(params);
+  let previousX = lowerBound;
   let weightedSum = 0;
 
   const iterations = GAUSS_LEGENDRE_TABLE[points].map((entry, index) => {
     const mappedX = midpoint + halfWidth * entry.node;
+    requireProgress(previousX, mappedX, message);
+    requireProgress(mappedX, upperBound, message);
+    previousX = mappedX;
     const fX = evaluate(mappedX);
     const weightedValue = entry.weight * fX;
 
-    weightedSum += weightedValue;
+    weightedSum = round(weightedSum + weightedValue);
 
     return {
       point: index + 1,

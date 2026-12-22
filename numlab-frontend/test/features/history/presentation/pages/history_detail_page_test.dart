@@ -9,13 +9,15 @@ import 'package:numlab_frontend/core/router/app_router.dart';
 import 'package:numlab_frontend/core/theme/app_theme.dart';
 import 'package:numlab_frontend/features/auth/domain/entities/user.dart';
 import 'package:numlab_frontend/features/auth/presentation/bloc/bloc.dart';
+import 'package:numlab_frontend/features/explanations/presentation/widgets/explanation_content.dart';
 import 'package:numlab_frontend/features/history/data/models/models.dart';
 import 'package:numlab_frontend/features/history/domain/entities/entities.dart';
 import 'package:numlab_frontend/features/history/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/history/presentation/pages/pages.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_result.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/charts.dart';
-import 'package:numlab_frontend/features/solvers/presentation/widgets/result/solver_explanation_view.dart';
+
+import '../../../../support/history_route_dependencies.dart';
 
 class MockHistoryBloc extends Fake implements HistoryBloc {
   MockHistoryBloc([HistoryState initialState = const HistoryInitial()]) {
@@ -72,6 +74,7 @@ class MockAuthBloc extends Fake implements AuthBloc {
 }
 
 void main() {
+  setUp(registerHistoryRouteDependencies);
   group('HistoryDetailPage presentation tests', () {
     testWidgets(
       'history shows deterministic and saved AI explanations together',
@@ -108,7 +111,7 @@ void main() {
         expect(find.text('Deterministic steps'), findsOneWidget);
         expect(find.text('Saved tutor explanation.'), findsOneWidget);
         expect(find.text('Saved AI Explanation'), findsOneWidget);
-        expect(find.byType(SolverExplanationView), findsNWidgets(2));
+        expect(find.byType(ExplanationContent), findsNWidgets(2));
         expect(find.byKey(const Key('explanation_cached_chip')), findsNothing);
         expect(find.byKey(const Key('explanation_fresh_chip')), findsNothing);
         expect(bloc.recordedEvents, isEmpty);
@@ -281,12 +284,37 @@ void main() {
           find.byKey(const Key('history_detail_solver_result_view')),
           findsOneWidget,
         );
-        expect(find.text('Method: Bisection Method'), findsOneWidget);
-        expect(find.text('Calculation Result'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('Bisection Method'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('Root found'),
+          ),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
-        expect(find.text('Root: 2.0'), findsOneWidget);
-        expect(find.text('Time: 14 ms'), findsOneWidget);
-        expect(find.text('Iterations: 12'), findsOneWidget);
+        expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Execution time: 14 ms'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_iterations')),
+            matching: find.text('12'),
+          ),
+          findsOneWidget,
+        );
       },
     );
 
@@ -363,7 +391,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(SolverExplanationView), findsOneWidget);
+        expect(find.byType(ExplanationContent), findsOneWidget);
         expect(
           find.textContaining('Euler method approximates the solution curve'),
           findsOneWidget,
@@ -389,9 +417,15 @@ void main() {
 
         // Verifies chart component hierarchy is reused directly
         expect(find.byType(SolverChartView), findsOneWidget);
-        expect(find.byKey(const Key('solver_chart_view')), findsOneWidget);
-        expect(find.byKey(const Key('solver_chart_title')), findsOneWidget);
-        expect(find.text('Bisection Method Graph'), findsOneWidget);
+        expect(
+          find.byKey(const Key('solver_chart_view_repaint_boundary')),
+          findsOneWidget,
+        );
+        expect(find.text('Function plot'), findsOneWidget);
+        expect(
+          tester.widget<SolverChartView>(find.byType(SolverChartView)).subtitle,
+          'Bisection Method',
+        );
         expect(find.byType(LineChart), findsOneWidget);
       },
     );

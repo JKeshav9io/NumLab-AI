@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
 import 'package:numlab_frontend/features/solvers/domain/models/models.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/solver_value_field.dart';
 
-/// Dynamic text input field for equations, floating-point numbers, and integer parameters.
-class DynamicTextField extends StatefulWidget {
+/// Registry-driven input; keeps the established text wire value format.
+class DynamicTextField extends StatelessWidget {
   const DynamicTextField({
     required this.config,
     required this.value,
     required this.onChanged,
     this.errorText,
+    this.enabled = true,
+    this.lastInput = false,
     super.key,
   });
 
@@ -16,111 +18,47 @@ class DynamicTextField extends StatefulWidget {
   final dynamic value;
   final String? errorText;
   final ValueChanged<dynamic> onChanged;
+  final bool enabled;
+  final bool lastInput;
 
-  @override
-  State<DynamicTextField> createState() => _DynamicTextFieldState();
-}
-
-class _DynamicTextFieldState extends State<DynamicTextField> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(
-      text: _formatInitialValue(widget.value),
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant DynamicTextField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      final formatted = _formatInitialValue(widget.value);
-      if (_controller.text != formatted) {
-        _controller.text = formatted;
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  String _formatInitialValue(dynamic val) {
+  static String _formatInitialValue(dynamic val) {
     if (val == null) return '';
     return val.toString();
   }
 
-  TextInputType _getKeyboardType() {
-    switch (widget.config.type) {
-      case SolverInputFieldType.equation:
-        return TextInputType.text;
-      case SolverInputFieldType.number:
-        return const TextInputType.numberWithOptions(
-          decimal: true,
-          signed: true,
-        );
-      case SolverInputFieldType.integer:
-        return const TextInputType.numberWithOptions(signed: true);
-      case SolverInputFieldType.boolean:
-      case SolverInputFieldType.select:
-      case SolverInputFieldType.matrix:
-      case SolverInputFieldType.vector:
-      case SolverInputFieldType.pointList:
-        return TextInputType.text;
-    }
-  }
-
-  void _handleChanged(String rawText) {
+  dynamic _parse(String rawText) {
     final trimmed = rawText.trim();
     if (trimmed.isEmpty) {
-      widget.onChanged(null);
-      return;
+      return null;
     }
 
-    switch (widget.config.type) {
+    switch (config.type) {
       case SolverInputFieldType.equation:
-        widget.onChanged(rawText);
+        return rawText;
       case SolverInputFieldType.number:
         final parsed = num.tryParse(trimmed);
-        widget.onChanged(parsed ?? trimmed);
+        return parsed ?? trimmed;
       case SolverInputFieldType.integer:
         final parsed = int.tryParse(trimmed);
-        widget.onChanged(parsed ?? trimmed);
+        return parsed ?? trimmed;
       case SolverInputFieldType.boolean:
       case SolverInputFieldType.select:
       case SolverInputFieldType.matrix:
       case SolverInputFieldType.vector:
       case SolverInputFieldType.pointList:
-        widget.onChanged(rawText);
+        return rawText;
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final isRequired = widget.config.validation.isRequired;
-    final labelText = isRequired
-        ? '${widget.config.label} *'
-        : widget.config.label;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.md),
-      child: TextFormField(
-        key: Key('field_${widget.config.name}'),
-        controller: _controller,
-        keyboardType: _getKeyboardType(),
-        decoration: InputDecoration(
-          labelText: labelText,
-          hintText: widget.config.placeholder,
-          helperText: widget.config.helperText,
-          errorText: widget.errorText,
-          border: const OutlineInputBorder(),
-        ),
-        onChanged: _handleChanged,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SolverValueField(
+    config: config,
+    value: value,
+    onChanged: onChanged,
+    errorText: errorText,
+    enabled: enabled,
+    lastInput: lastInput,
+    parse: _parse,
+    format: _formatInitialValue,
+  );
 }

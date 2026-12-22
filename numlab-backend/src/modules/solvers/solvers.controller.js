@@ -35,12 +35,13 @@ const { sendSuccess } = require('../../common/utils');
 /**
  * Extracts execution context from Express request (request ID and optional authenticated user ID).
  * @param {import('express').Request} req
- * @returns {{ requestId: string, userId: string|null }}
+ * @returns {{ requestId: string, userId: string|null, clientIp: string }}
  */
 function extractContext(req) {
   return {
     requestId: req.id,
     userId: req.user?.id || null,
+    clientIp: req.ip,
   };
 }
 

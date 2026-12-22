@@ -86,14 +86,12 @@ function buildGraphData(points, targetX, predictedY, evaluateAt) {
   const minX = points[0].x;
   const maxX = points[points.length - 1].x;
   const sampledCurve = [];
-  const step = (maxX - minX) / DEFAULT_GRAPH_POINT_COUNT;
 
   for (let i = 0; i <= DEFAULT_GRAPH_POINT_COUNT; i++) {
-    const x = i === DEFAULT_GRAPH_POINT_COUNT ? maxX : minX + step * i;
-    sampledCurve.push({
-      x: round(x),
-      y: round(evaluateAt(x)),
-    });
+    const fraction = i / DEFAULT_GRAPH_POINT_COUNT;
+    const x = i === DEFAULT_GRAPH_POINT_COUNT ? maxX : minX * (1 - fraction) + maxX * fraction;
+    const y = evaluateAt(x);
+    sampledCurve.push({ x: round(x), y: Number.isFinite(y) ? round(y) : null });
   }
 
   return {
@@ -118,16 +116,6 @@ function buildRangeWarnings(points, targetX) {
   return warnings;
 }
 
-function factorial(value) {
-  let result = 1;
-
-  for (let number = 2; number <= value; number++) {
-    result *= number;
-  }
-
-  return result;
-}
-
 function getEqualSpacing(points) {
   if (points.length < 2) {
     return 0;
@@ -146,7 +134,7 @@ function buildForwardDifferenceMatrix(points) {
 
   for (let order = 1; order < n; order++) {
     for (let row = 0; row < n - order; row++) {
-      matrix[row][order] = matrix[row + 1][order - 1] - matrix[row][order - 1];
+      matrix[row][order] = round(matrix[row + 1][order - 1] - matrix[row][order - 1]);
     }
   }
 
@@ -174,9 +162,11 @@ function evaluateNewtonForwardFromMatrix(points, matrix, x) {
   const h = getEqualSpacing(points);
   const p = (x - points[0].x) / h;
   let predictedY = points[0].y;
+  let coefficient = 1;
 
   for (let order = 1; order < points.length; order++) {
-    predictedY += forwardCoefficient(p, order) * matrix[0][order];
+    coefficient *= (p - (order - 1)) / order;
+    predictedY += coefficient * matrix[0][order];
   }
 
   return predictedY;
@@ -187,32 +177,14 @@ function evaluateNewtonBackwardFromMatrix(points, matrix, x) {
   const n = points.length;
   const p = (x - points[n - 1].x) / h;
   let predictedY = points[n - 1].y;
+  let coefficient = 1;
 
   for (let order = 1; order < n; order++) {
-    predictedY += backwardCoefficient(p, order) * matrix[n - 1 - order][order];
+    coefficient *= (p + (order - 1)) / order;
+    predictedY += coefficient * matrix[n - 1 - order][order];
   }
 
   return predictedY;
-}
-
-function forwardCoefficient(p, order) {
-  let product = 1;
-
-  for (let factor = 0; factor < order; factor++) {
-    product *= p - factor;
-  }
-
-  return product / factorial(order);
-}
-
-function backwardCoefficient(p, order) {
-  let product = 1;
-
-  for (let factor = 0; factor < order; factor++) {
-    product *= p + factor;
-  }
-
-  return product / factorial(order);
 }
 
 function buildNewtonForwardSteps(points, matrix, targetX) {
@@ -231,8 +203,9 @@ function buildNewtonForwardSteps(points, matrix, targetX) {
   ];
   let sum = points[0].y;
 
+  let coefficient = 1;
   for (let order = 1; order < points.length; order++) {
-    const coefficient = forwardCoefficient(p, order);
+    coefficient *= (p - (order - 1)) / order;
     const difference = matrix[0][order];
     const contribution = coefficient * difference;
     sum += contribution;
@@ -276,8 +249,9 @@ function buildNewtonBackwardSteps(points, matrix, targetX) {
   ];
   let sum = points[n - 1].y;
 
+  let coefficient = 1;
   for (let order = 1; order < n; order++) {
-    const coefficient = backwardCoefficient(p, order);
+    coefficient *= (p + (order - 1)) / order;
     const difference = matrix[n - 1 - order][order];
     const contribution = coefficient * difference;
     sum += contribution;

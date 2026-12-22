@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { prisma, healthCheck } = require('../db');
 const userRepository = require('../db/repositories/userRepository');
 const solverRunRepository = require('../db/repositories/solverRunRepository');
@@ -8,10 +9,8 @@ const aiExplanationRepository = require('../db/repositories/aiExplanationReposit
 describe('Phase 3 query contracts', () => {
   afterEach(() => jest.restoreAllMocks());
 
-  test('history persists a bounded summary and lists no full payloads', async () => {
+  test('solver persistence builds a bounded summary and returns only its metadata', async () => {
     const insert = jest.spyOn(prisma.solverRun, 'create').mockResolvedValue({ id: 'run' });
-    const list = jest.spyOn(prisma.solverRun, 'findMany').mockResolvedValue([]);
-    jest.spyOn(prisma.solverRun, 'count').mockResolvedValue(0);
     await solverRunRepository.create({
       method: 'root/bisection', inputPayload: { equation: 'x'.repeat(500) },
       outputPayload: { method: 'Bisection', status: 'converged', graphData: [1, 2, 3] },
@@ -19,9 +18,8 @@ describe('Phase 3 query contracts', () => {
     expect(insert.mock.calls[0][0].data.summaryPayload).toEqual({
       method: 'Bisection', status: 'converged', equation: 'x'.repeat(120),
     });
-    await solverRunRepository.findByUserId('user');
-    expect(list.mock.calls[0][0].select).toEqual({
-      id: true, method: true, summaryPayload: true, createdAt: true,
+    expect(insert.mock.calls[0][0].select).toEqual({
+      id: true, createdAt: true,
     });
   });
 
@@ -32,22 +30,22 @@ describe('Phase 3 query contracts', () => {
     expect(lookup.mock.calls[0][0].where.user).toEqual({ deletedAt: null });
   });
 
-  test('refresh and history emit only five small request-correlated DB timings', async () => {
+  test('refresh and history emit only four small request-correlated DB timings', async () => {
     const repository = require('../db/repositories/refreshTokenRepository');
     const logger = require('../config/logger');
     const { generateRefreshToken } = require('../modules/auth/token');
     const info = jest.spyOn(logger, 'info').mockImplementation(() => {});
-    jest.spyOn(repository, 'findByTokenHash').mockResolvedValue({ id: 'token' });
+    jest.spyOn(repository, 'lockActiveUser').mockResolvedValue(true);
+    jest.spyOn(repository, 'findByTokenHash').mockResolvedValue({ sessionId: randomUUID() });
     jest.spyOn(repository, 'revokeToken').mockResolvedValue(1);
     jest.spyOn(repository, 'create').mockResolvedValue({ id: 'new-token' });
     jest.spyOn(prisma, '$transaction').mockImplementation((fn) => fn(prisma));
-    jest.spyOn(prisma.solverRun, 'findMany').mockResolvedValue([]);
-    jest.spyOn(prisma.solverRun, 'count').mockResolvedValue(0);
-    await require('../modules/auth/auth.service').refresh(generateRefreshToken('user'), 'request-123');
+    jest.spyOn(prisma, '$queryRaw').mockResolvedValue([{ id: null, total: 0n }]);
+    await require('../modules/auth/auth.service').refresh(generateRefreshToken(randomUUID()), 'request-123');
     await solverRunRepository.findByUserId('user', { requestId: 'request-123' });
     const timings = info.mock.calls.filter(([, message]) => message === 'DB timing').map(([data]) => data);
     expect(timings.map((entry) => entry.operation).sort()).toEqual([
-      'history.count', 'history.list', 'refresh.insert', 'refresh.lookup', 'refresh.revoke',
+      'history.list', 'refresh.insert', 'refresh.lookup', 'refresh.revoke',
     ]);
     for (const timing of timings) {
       expect(timing).toEqual({ requestId: 'request-123', operation: expect.any(String), elapsedMs: expect.any(Number) });
@@ -134,13 +132,14 @@ describe('Database & Repository Layer Integration', () => {
 
     expect(run).toBeDefined();
     expect(run.id).toBeDefined();
-    expect(run.method).toBe('root/bisection');
-    expect(run.inputPayload.equation).toBe('x^2 - 4');
+    expect(Object.keys(run).sort()).toEqual(['createdAt', 'id']);
     testSolverRunId = run.id;
 
-    const fetched = await solverRunRepository.findById(run.id);
+    const fetched = await solverRunRepository.findOwnedRun(run.id, testUserId);
     expect(fetched).toBeDefined();
     expect(fetched.id).toBe(run.id);
+    expect(fetched.method).toBe('root/bisection');
+    expect(fetched.inputPayload.equation).toBe('x^2 - 4');
     expect(fetched.aiExplanations).toEqual([]);
 
     const userRuns = await solverRunRepository.findByUserId(testUserId);
@@ -159,13 +158,11 @@ describe('Database & Repository Layer Integration', () => {
 
     expect(explanation).toBeDefined();
     expect(explanation.id).toBeDefined();
-    expect(explanation.promptHash).toBe(testPromptHash);
     testExplanationId = explanation.id;
 
     const cached = await aiExplanationRepository.findByPromptHash(testPromptHash);
     expect(cached).toBeDefined();
-    expect(cached.id).toBe(explanation.id);
-    expect(cached.responseText).toBe(explanation.responseText);
+    expect(cached).toEqual({ responseText: 'The bisection method converged to the root 2 in 14 steps.' });
   });
 
   test('history pages break identical creation timestamps by descending run ID', async () => {
@@ -180,8 +177,40 @@ describe('Database & Repository Layer Integration', () => {
       const first = await solverRunRepository.findByUserId(testUserId, { limit: 1 });
       const next = await solverRunRepository.findByUserId(testUserId, { limit: 1, offset: 1 });
       expect([first.runs[0].id, next.runs[0].id]).toEqual([...ids].reverse());
+      const beyond = await solverRunRepository.findByUserId(testUserId, { limit: 1, offset: 2147483648 });
+      expect(beyond).toEqual({ runs: [], total: first.total });
     } finally {
       await prisma.solverRun.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
+  test('foreign keys reject orphan links and preserve the intended deletion behavior', async () => {
+    const user = await userRepository.createUser({
+      email: `${randomUUID()}@example.com`, passwordHash: 'fixture',
+    });
+    const run = await solverRunRepository.create({
+      userId: user.id, method: 'root/bisection', inputPayload: {}, outputPayload: {},
+    });
+    const createExplanation = (solverRunId) => aiExplanationRepository.create({
+      userId: user.id, solverRunId, promptHash: randomUUID(), responseText: 'fixture',
+    });
+    try {
+      await expect(createExplanation(randomUUID())).rejects.toMatchObject({ code: 'DATABASE_ERROR' });
+      const explanation = await createExplanation(run.id);
+      const token = await prisma.refreshToken.create({
+        data: { userId: user.id, tokenHash: randomUUID(), expiresAt: new Date('2099-01-01') },
+      });
+      await prisma.user.delete({ where: { id: user.id } });
+      expect(await prisma.refreshToken.findUnique({ where: { id: token.id } })).toBeNull();
+      expect(await prisma.solverRun.findUnique({ where: { id: run.id } })).toMatchObject({ userId: null });
+      expect(await prisma.aiExplanation.findUnique({ where: { id: explanation.id } })).toMatchObject({
+        userId: null, solverRunId: run.id,
+      });
+      await prisma.solverRun.delete({ where: { id: run.id } });
+      expect(await prisma.aiExplanation.findUnique({ where: { id: explanation.id } })).toBeNull();
+    } finally {
+      await prisma.solverRun.deleteMany({ where: { id: run.id } });
+      await prisma.user.deleteMany({ where: { id: user.id } });
     }
   });
 });

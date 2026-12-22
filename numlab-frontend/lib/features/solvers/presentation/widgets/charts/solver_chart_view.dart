@@ -1,12 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
-import 'package:numlab_frontend/core/theme/app_colors.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
-import 'package:numlab_frontend/core/theme/app_typography.dart';
+import 'package:numlab_frontend/core/theme/theme.dart';
 import 'package:numlab_frontend/features/solvers/data/models/solver_graph_data_model.dart';
 import 'package:numlab_frontend/features/solvers/domain/entities/solver_graph_data.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/curve_chart_renderer.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/differentiation_chart_renderer.dart';
 import 'package:numlab_frontend/features/solvers/presentation/widgets/charts/interpolation_chart_renderer.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/workspace/workspace_dimensions.dart';
+import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 /// Master chart orchestrator widget that inspects typed [SolverGraphData] (or raw backend JSON)
 /// and delegates rendering to the appropriate specialized chart renderer.
@@ -24,6 +26,11 @@ class SolverChartView extends StatelessWidget {
     this.lineColor,
     this.showAreaFill = false,
     this.height = 220,
+    this.workspaceStyle = false,
+    this.tangentLines = const [],
+    this.iterationPoints = const [],
+    this.xAxisLabel = 'x',
+    this.yAxisLabel = 'y',
     super.key,
   });
 
@@ -48,6 +55,13 @@ class SolverChartView extends StatelessWidget {
   /// Height constraint for the chart canvas.
   final double height;
 
+  /// Opt-in workspace presentation; historical detail retains its current layout.
+  final bool workspaceStyle;
+  final List<List<CoordinatePoint>> tangentLines;
+  final List<CoordinatePoint> iterationPoints;
+  final String xAxisLabel;
+  final String yAxisLabel;
+
   @override
   Widget build(BuildContext context) {
     // Resolve typed graph data from either direct entity or raw JSON
@@ -58,6 +72,20 @@ class SolverChartView extends StatelessWidget {
         key: Key('solver_chart_empty_placeholder'),
       );
     }
+
+    if (!(data.maxX - data.minX).isFinite ||
+        !(data.maxY - data.minY).isFinite) {
+      return const AppCard(
+        child: AppStatePanel(
+          title: 'Values exceed the graph range',
+          message:
+              'These coordinates cannot be displayed safely. Your numerical result remains available in Results.',
+          icon: Icons.show_chart,
+        ),
+      );
+    }
+
+    if (workspaceStyle) return _buildWorkspace(context, data);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -135,19 +163,120 @@ class SolverChartView extends StatelessWidget {
           data: data,
           lineColor: lineColor,
           showAreaFill: showAreaFill,
-          height: height,
+          height: workspaceStyle ? WorkspaceDimensions.graphHeight : height,
+          workspaceStyle: workspaceStyle,
+          tangentLines: tangentLines,
+          iterationPoints: iterationPoints,
+          xAxisLabel: xAxisLabel,
+          yAxisLabel: yAxisLabel,
         );
       case InterpolationGraphData():
         return InterpolationChartRenderer(
           data: data,
-          height: height,
+          height: workspaceStyle ? WorkspaceDimensions.graphHeight : height,
+          workspaceStyle: workspaceStyle,
         );
       case DifferentiationGraphData():
         return DifferentiationChartRenderer(
           data: data,
-          height: height,
+          height: workspaceStyle ? WorkspaceDimensions.graphHeight : height,
+          workspaceStyle: workspaceStyle,
         );
     }
+  }
+
+  Widget _buildWorkspace(BuildContext context, SolverGraphData data) {
+    final colors = Theme.of(context).colorScheme;
+    final series = switch (data) {
+      CurveGraphData(:final points, :final label) => [
+        (
+          '${label ?? 'Function / trajectory'} • ${points.where((p) => p.isValid).length} points',
+          lineColor ?? colors.primary,
+        ),
+        if (tangentLines.isNotEmpty)
+          ('Newton tangents (last ${tangentLines.length})', colors.tertiary),
+        if (iterationPoints.isNotEmpty) ('Iteration evaluations', colors.error),
+      ],
+      InterpolationGraphData() => [
+        if (data.sampledCurve.isNotEmpty) ('Fitted curve', colors.primary),
+        if (data.originalPoints.isNotEmpty)
+          ('Data nodes (${data.originalPoints.length})', colors.tertiary),
+        if (data.predictedPoint case final point?)
+          ('Target (${point.x}, ${point.y})', colors.error),
+      ],
+      DifferentiationGraphData() => [
+        if (data.originalPoints.isNotEmpty) ('Tabular points', colors.primary),
+        if (data.stencilPoints.isNotEmpty)
+          ('Stencil nodes (${data.stencilPoints.length})', colors.tertiary),
+        if (data.derivativePoint != null) ('Evaluation point', colors.error),
+        if (data.derivativeValue != null)
+          ('Derivative: ${data.derivativeValue}', colors.onSurface),
+      ],
+    };
+    return AppSection(
+      title: title,
+      subtitle: subtitle,
+      child: AppCard(
+        key: const Key('solver_chart_card'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Touch a point to inspect its coordinates. Scroll sideways when the plot is wider than the screen.',
+            ),
+            const AppGap(),
+            LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: math.max(
+                    constraints.maxWidth,
+                    WorkspaceDimensions.graphMinWidth *
+                        MediaQuery.textScalerOf(context).scale(1),
+                  ),
+                  child: Semantics(
+                    label:
+                        'Plot of ${subtitle ?? title}. Horizontal axis $xAxisLabel; vertical axis $yAxisLabel. ${series.map((entry) => entry.$1).join('. ')}',
+                    child: RepaintBoundary(
+                      key: const Key('solver_chart_view_repaint_boundary'),
+                      child: _buildRenderer(data),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const AppGap(),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
+              children: [
+                for (final (label, color) in series)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.circle,
+                        size: AppDimensions.iconSmall,
+                        color: color,
+                      ),
+                      const AppGap(
+                        extent: AppSpacing.xs,
+                        axis: Axis.horizontal,
+                      ),
+                      Flexible(child: Text(label)),
+                    ],
+                  ),
+              ],
+            ),
+            const AppGap(extent: AppSpacing.sm),
+            Text(
+              'Axes: $xAxisLabel (horizontal), $yAxisLabel (vertical). Plot labels use rounded values.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildTypeBadge(SolverGraphData data) {

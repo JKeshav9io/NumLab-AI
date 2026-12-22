@@ -1,61 +1,41 @@
-import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:numlab_frontend/core/constants/api_constants.dart';
 import 'package:numlab_frontend/core/storage/secure_storage_service.dart';
 import 'package:numlab_frontend/features/auth/data/models/token_model.dart';
 
-/// Keeps a failed replay from waiting behind its original queued auth error.
-/// Register before [AuthInterceptor]; its original handler forwards the caught
-/// replay failure to the remaining error/logging interceptors exactly once.
-class AuthRetryErrorInterceptor extends Interceptor {
-  @override
-  void onError(DioException err, ErrorInterceptorHandler handler) {
-    if (err.requestOptions.extra[AuthInterceptor.retryCountExtraKey] == 1) {
-      return handler.reject(err);
-    }
-    handler.next(err);
-  }
-}
-
-/// Interceptor for Bearer token injection, silent token refresh, and request retry queuing.
-///
-/// Lifecycle:
-/// 1. [onRequest]: Automatically injects `Authorization: Bearer <accessToken>` when a token
-///    is present in [SecureStorageService], unless explicitly provided or targeting `/auth/refresh`.
-/// 2. [onError]: Intercepts `401 TOKEN_EXPIRED` errors. Queues incoming requests, performs
-///    single-use token rotation via `/auth/refresh`, persists rotated tokens, and retries
-///    the original request once.
-/// 3. Concurrency Protection: Ensures simultaneous expired requests share a single refresh
-///    operation rather than sending concurrent refresh calls.
-/// 4. Failure Protection: If refresh fails (`TOKEN_REVOKED`, `INVALID_TOKEN`, missing refresh token),
-///    clears credentials from [SecureStorageService] and forwards the failure without recursion.
-class AuthInterceptor extends QueuedInterceptor {
+/// Injects credentials and shares one refresh per local session.
+class AuthInterceptor extends Interceptor {
   AuthInterceptor({
     required SecureStorageService secureStorageService,
     Dio? refreshDio,
     Dio? retryDio,
     Future<TokenModel> Function(String refreshToken)? refreshHandler,
     void Function()? onSessionRevoked,
-  }) : _secureStorageService = secureStorageService,
+    Uri? apiUri,
+  }) : _storage = secureStorageService,
        _refreshDio = refreshDio,
        _retryDio = retryDio,
        _refreshHandler = refreshHandler,
-       _onSessionRevoked = onSessionRevoked;
+       _onSessionRevoked = onSessionRevoked,
+       _apiUri = apiUri;
 
-  final SecureStorageService _secureStorageService;
+  final SecureStorageService _storage;
   final Dio? _refreshDio;
   final Dio? _retryDio;
   final Future<TokenModel> Function(String refreshToken)? _refreshHandler;
   final void Function()? _onSessionRevoked;
+  final Uri? _apiUri;
+  Future<String?>? _inFlightRefresh;
+  var _generation = 0;
+  var _sessionRevoked = false;
 
-  Completer<bool>? _refreshCompleter;
-  bool _sessionRevoked = false;
+  static const _generationKey = 'numlab_auth_generation';
+  static const _managedKey = 'numlab_auth_managed';
+  static const retryCountExtraKey = 'numlab_auth_retry_count';
 
-  /// Request extra key used to track retry attempts and prevent infinite loops.
-  static const String retryCountExtraKey = 'numlab_auth_retry_count';
-
-  Dio get _effectiveRefreshDio =>
+  Dio get _refreshClient =>
       _refreshDio ??
       Dio(
         BaseOptions(
@@ -63,270 +43,293 @@ class AuthInterceptor extends QueuedInterceptor {
           connectTimeout: ApiConstants.connectTimeout,
           receiveTimeout: ApiConstants.receiveTimeout,
           sendTimeout: ApiConstants.sendTimeout,
-          headers: const <String, dynamic>{
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-          },
+          followRedirects: false,
         ),
       );
+
+  /// Invalidates outstanding operations when the local session changes.
+  void invalidateSession() {
+    _generation++;
+    _inFlightRefresh = null;
+  }
+
+  void resetSession() {
+    invalidateSession();
+    _sessionRevoked = false;
+  }
 
   @override
   Future<void> onRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    // 1. Skip Bearer token injection for refresh requests
-    if (_isRefreshRequest(options)) {
+    if (!_isApiRequest(options) || _isPublicAuth(options)) {
       return handler.next(options);
     }
 
-    // 2. If a refresh is currently running, wait for it before dispatching
-    if (_refreshCompleter != null) {
-      await _refreshCompleter!.future;
-    }
+    final generation = options.extra[_generationKey] as int? ?? _generation;
+    final accessToken = _sessionRevoked
+        ? null
+        : await _storage.getAccessToken();
+    if (generation != _generation) return handler.reject(_stale(options));
 
-    // 3. Attach Bearer token if not explicitly provided
-    if (!options.headers.containsKey(ApiConstants.authHeader)) {
-      final accessToken = await _secureStorageService.getAccessToken();
-      if (accessToken != null && accessToken.isNotEmpty) {
-        options.headers[ApiConstants.authHeader] =
-            '${ApiConstants.bearerPrefix}$accessToken';
-      }
+    options.extra[_generationKey] = generation;
+    if (!options.headers.containsKey(ApiConstants.authHeader) &&
+        accessToken != null &&
+        accessToken.isNotEmpty) {
+      options.headers[ApiConstants.authHeader] =
+          '${ApiConstants.bearerPrefix}$accessToken';
     }
-
+    final bearer = _bearerToken(options);
+    options.extra[_managedKey] = bearer != null && bearer == accessToken;
     return handler.next(options);
   }
 
-  void resetSession() => _sessionRevoked = false;
+  @override
+  void onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) {
+    final options = response.requestOptions;
+    final generation = options.extra[_generationKey];
+    if (generation != null && generation != _generation) {
+      return handler.reject(_stale(options));
+    }
+    handler.next(response);
+  }
 
   @override
   Future<void> onError(
     DioException err,
     ErrorInterceptorHandler handler,
   ) async {
-    // 1. Prevent recursion: Never attempt refresh on the refresh endpoint itself
-    if (_isRefreshRequest(err.requestOptions)) {
-      final code = _extractErrorCode(err);
-      final statusCode = err.response?.statusCode;
-      if (statusCode == 401 ||
-          code == 'TOKEN_REVOKED' ||
-          code == 'INVALID_TOKEN' ||
-          code == 'UNAUTHORIZED') {
-        await _endSession();
-      }
+    final request = err.requestOptions;
+    if (!_isApiRequest(request) ||
+        _isPublicAuth(request) ||
+        err.response?.statusCode != 401 ||
+        _sessionRevoked) {
       return handler.next(err);
     }
-
-    // 2. Only handle 401 TOKEN_EXPIRED errors
-    if (_sessionRevoked || !_isTokenExpired(err)) {
+    final generation = request.extra[_generationKey] as int? ?? _generation;
+    final requestToken = _bearerToken(request);
+    if (requestToken == null ||
+        generation != _generation ||
+        request.extra[_managedKey] == false) {
       return handler.next(err);
     }
-
-    // 3. Prevent infinite retry loops (maximum 1 retry)
-    final retryCount =
-        (err.requestOptions.extra[retryCountExtraKey] as int?) ?? 0;
-    if (retryCount >= 1) {
-      return handler.next(err);
-    }
-
-    // 4. Sequential queue check: If another request already rotated the token,
-    // the stored token will differ from the token used on this request.
-    final requestToken = _extractBearerToken(err.requestOptions);
-    final currentStoredToken = await _secureStorageService.getAccessToken();
-    if (currentStoredToken != null &&
-        requestToken != null &&
-        currentStoredToken != requestToken) {
-      return _retry(
-        err.requestOptions,
-        handler,
-        newAccessToken: currentStoredToken,
-      );
-    }
-
-    // 5. In-flight refresh lock: If a refresh is already underway, wait for it
-    if (_refreshCompleter != null) {
-      final success = await _refreshCompleter!.future;
-      if (success) {
-        final latestToken = await _secureStorageService.getAccessToken();
-        return _retry(
-          err.requestOptions,
-          handler,
-          newAccessToken: latestToken,
-        );
-      } else {
-        return handler.next(err);
-      }
-    }
-
-    // 6. Initiate single refresh operation
-    final completer = Completer<bool>();
-    _refreshCompleter = completer;
 
     try {
-      final success = await _performRefresh();
-      completer.complete(success);
-
-      if (success) {
-        final newAccessToken = await _secureStorageService.getAccessToken();
-        return _retry(
-          err.requestOptions,
-          handler,
-          newAccessToken: newAccessToken,
-        );
-      } else {
+      final storedToken = await _storage.getAccessToken();
+      if (generation != _generation || _sessionRevoked) {
         return handler.next(err);
       }
-    } on Object catch (_) {
-      completer.complete(false);
-      return handler.next(err);
-    } finally {
-      _refreshCompleter = null;
+
+      final code = _errorCode(err);
+      if (const {
+            'TOKEN_REVOKED',
+            'INVALID_TOKEN',
+            'UNAUTHORIZED',
+          }.contains(code) &&
+          storedToken == requestToken) {
+        await _endSession(generation);
+        return handler.next(err);
+      }
+      if (code != 'TOKEN_EXPIRED' ||
+          request.extra[retryCountExtraKey] == 1 ||
+          storedToken == null) {
+        return handler.next(err);
+      }
+
+      String? token;
+      if (storedToken != requestToken) {
+        // Only a request dispatched under this session may use its rotated JWT.
+        if (request.extra[_managedKey] == true &&
+            _matchesSession(requestToken, storedToken)) {
+          token = storedToken;
+        }
+      } else {
+        token = await _refreshOnce(generation, requestToken);
+      }
+      if (token == null ||
+          generation != _generation ||
+          _sessionRevoked ||
+          (request.cancelToken?.isCancelled ?? false)) {
+        return handler.next(err);
+      }
+
+      final replay = request.copyWith(
+        headers: {
+          ...request.headers,
+          ApiConstants.authHeader: '${ApiConstants.bearerPrefix}$token',
+        },
+        extra: {
+          ...request.extra,
+          _generationKey: generation,
+          retryCountExtraKey: 1,
+        },
+      );
+      final response = await (_retryDio ?? _refreshClient).fetch<dynamic>(
+        replay,
+      );
+      if (generation != _generation) {
+        return handler.reject(_stale(request));
+      }
+      return handler.resolve(response);
+    } on DioException catch (failure) {
+      return handler.next(failure);
+    } on Object catch (failure) {
+      return handler.next(
+        DioException(requestOptions: request, error: failure),
+      );
     }
   }
 
-  Future<bool> _performRefresh() async {
-    final refreshToken = await _secureStorageService.getRefreshToken();
+  Future<String?> _refreshOnce(int generation, String accessToken) async {
+    final pending = _inFlightRefresh;
+    if (pending != null) return pending;
+
+    final refresh = _performRefresh(generation, accessToken);
+    _inFlightRefresh = refresh;
+    try {
+      return await refresh;
+    } finally {
+      if (identical(refresh, _inFlightRefresh)) _inFlightRefresh = null;
+    }
+  }
+
+  Future<String?> _performRefresh(int generation, String accessToken) async {
+    final refreshToken = await _storage.getRefreshToken();
+    if (generation != _generation) return null;
     if (refreshToken == null || refreshToken.isEmpty) {
-      await _endSession();
-      return false;
+      await _endSession(generation);
+      return null;
+    }
+    if (!_matchesSession(accessToken, refreshToken, checkSessionId: false)) {
+      await _endSession(generation);
+      return null;
     }
 
+    final TokenModel tokens;
     try {
-      final TokenModel tokenModel;
-      if (_refreshHandler != null) {
-        tokenModel = await _refreshHandler(refreshToken);
+      final refreshHandler = _refreshHandler;
+      if (refreshHandler != null) {
+        tokens = await refreshHandler(refreshToken);
       } else {
-        final response = await _effectiveRefreshDio.post<dynamic>(
+        final response = await _refreshClient.post<Map<String, dynamic>>(
           ApiConstants.refreshPath,
-          data: <String, dynamic>{
-            'refreshToken': refreshToken,
-          },
+          data: {'refreshToken': refreshToken},
         );
-
-        final dynamic body = response.data;
-        if (body is! Map<String, dynamic> || body['data'] == null) {
+        final data = response.data?['data'];
+        if (data is! Map<String, dynamic> ||
+            data['tokens'] is! Map<String, dynamic>) {
           throw const FormatException('Invalid refresh response envelope');
         }
-
-        final data = body['data'] as Map<String, dynamic>;
-        final tokens = data['tokens'] as Map<String, dynamic>?;
-        if (tokens == null) {
-          throw const FormatException(
-            'Missing tokens object in refresh response',
-          );
-        }
-
-        tokenModel = TokenModel.fromJson(tokens);
+        tokens = TokenModel.fromJson(data['tokens'] as Map<String, dynamic>);
       }
-
-      await _secureStorageService.saveTokens(
-        accessToken: tokenModel.accessToken,
-        refreshToken: tokenModel.refreshToken,
-      );
-      return true;
-    } on DioException catch (dioErr) {
-      final code = _extractErrorCode(dioErr);
-      final status = dioErr.response?.statusCode;
-      if (status == 401 ||
-          status == 400 ||
-          status == 403 ||
-          code == 'TOKEN_REVOKED' ||
-          code == 'INVALID_TOKEN' ||
-          code == 'UNAUTHORIZED') {
-        await _endSession();
+    } on DioException catch (error) {
+      if (const {400, 401, 403}.contains(error.response?.statusCode)) {
+        final current = await _storage.getAccessToken();
+        if (current == accessToken) await _endSession(generation);
+        return null;
       }
-      return false;
-    } on Object catch (_) {
-      await _endSession();
-      return false;
+      rethrow;
     }
+    final current = await _storage.getAccessToken();
+    if (generation != _generation ||
+        _sessionRevoked ||
+        current != accessToken) {
+      return null;
+    }
+    if (!_matchesSession(accessToken, tokens.accessToken)) {
+      await _endSession(generation);
+      return null;
+    }
+    await _storage.saveTokens(
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    );
+    return tokens.accessToken;
   }
 
-  Future<void> _endSession() async {
-    if (_sessionRevoked) return;
+  Future<void> _endSession(int generation) async {
+    if (_sessionRevoked || generation != _generation) return;
     _sessionRevoked = true;
-    await _secureStorageService.clearTokens();
-    _onSessionRevoked?.call();
+    invalidateSession();
+    final revokedGeneration = _generation;
+    await _storage.clearTokens();
+    if (revokedGeneration == _generation) _onSessionRevoked?.call();
   }
 
-  Future<void> _retry(
-    RequestOptions requestOptions,
-    ErrorInterceptorHandler handler, {
-    String? newAccessToken,
-  }) async {
-    try {
-      final token =
-          newAccessToken ?? await _secureStorageService.getAccessToken();
-      final retryCount =
-          (requestOptions.extra[retryCountExtraKey] as int?) ?? 0;
-
-      final updatedHeaders = Map<String, dynamic>.from(requestOptions.headers);
-      if (token != null && token.isNotEmpty) {
-        updatedHeaders[ApiConstants.authHeader] =
-            '${ApiConstants.bearerPrefix}$token';
-      }
-
-      final updatedExtra = Map<String, dynamic>.from(requestOptions.extra)
-        ..[retryCountExtraKey] = retryCount + 1;
-
-      final newOptions = requestOptions.copyWith(
-        headers: updatedHeaders,
-        extra: updatedExtra,
-      );
-
-      final retryClient = _retryDio ?? _effectiveRefreshDio;
-      final response = await retryClient.fetch<dynamic>(newOptions);
-      return handler.resolve(response);
-    } on DioException catch (retryErr) {
-      return handler.next(retryErr);
-    } on Object catch (e) {
-      return handler.next(
-        DioException(
-          requestOptions: requestOptions,
-          error: e,
-        ),
-      );
-    }
+  bool _isApiRequest(RequestOptions options) {
+    final api = _apiUri;
+    if (api == null) return true;
+    final uri = options.uri;
+    final path = api.path.replaceFirst(RegExp(r'/$'), '');
+    return uri.scheme == api.scheme &&
+        uri.host == api.host &&
+        uri.port == api.port &&
+        (uri.path == path || uri.path.startsWith('$path/'));
   }
 
-  bool _isRefreshRequest(RequestOptions options) {
-    final path = options.path;
-    return path == ApiConstants.refreshPath ||
-        path.endsWith(ApiConstants.refreshPath) ||
-        options.extra['isRefreshRequest'] == true;
-  }
+  bool _isPublicAuth(RequestOptions options) =>
+      _matchesPath(options, ApiConstants.loginPath) ||
+      _matchesPath(options, ApiConstants.registerPath) ||
+      _matchesPath(options, ApiConstants.logoutPath) ||
+      _matchesPath(options, ApiConstants.refreshPath);
 
-  bool _isTokenExpired(DioException err) {
-    if (err.response?.statusCode != 401) {
-      return false;
-    }
-    final code = _extractErrorCode(err);
-    return code == 'TOKEN_EXPIRED';
-  }
+  bool _matchesPath(RequestOptions options, String path) =>
+      options.uri.path.endsWith(path);
 
-  String? _extractErrorCode(DioException err) {
+  String? _errorCode(DioException err) {
     final data = err.response?.data;
-    if (data is Map<String, dynamic>) {
-      final error = data['error'];
-      if (error is Map<String, dynamic>) {
-        return error['code'] as String?;
-      }
-      if (error is String) {
-        return error;
-      }
-      if (data['code'] is String) {
-        return data['code'] as String;
-      }
+    final error = data is Map ? data['error'] : null;
+    final code = error is Map ? error['code'] : error;
+    return code is String ? code : null;
+  }
+
+  String? _bearerToken(RequestOptions options) {
+    final authorization = options.headers[ApiConstants.authHeader];
+    if (authorization is String &&
+        authorization.startsWith(ApiConstants.bearerPrefix)) {
+      return authorization.substring(ApiConstants.bearerPrefix.length);
     }
     return null;
   }
 
-  String? _extractBearerToken(RequestOptions options) {
-    final authHeader = options.headers[ApiConstants.authHeader] as String?;
-    if (authHeader != null &&
-        authHeader.startsWith(ApiConstants.bearerPrefix)) {
-      return authHeader.substring(ApiConstants.bearerPrefix.length).trim();
-    }
-    return null;
+  // The server verifies signatures. Comparing identities here prevents a
+  // replay from crossing accounts if legacy keys or another tab change tokens.
+  bool _matchesSession(
+    String access,
+    String candidate, {
+    bool checkSessionId = true,
+  }) {
+    final previous = _jwtClaims(access);
+    if (previous == null) return true;
+    final next = _jwtClaims(candidate);
+    return next != null &&
+        next['sub'] == previous['sub'] &&
+        (!checkSessionId ||
+            previous['sid'] == null ||
+            next['sid'] == previous['sid']);
   }
+
+  Map<String, dynamic>? _jwtClaims(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    try {
+      final bytes = base64Url.decode(base64Url.normalize(parts[1]));
+      final claims = jsonDecode(utf8.decode(bytes));
+      return claims is Map<String, dynamic> && claims['sub'] is String
+          ? claims
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  DioException _stale(RequestOptions options) => DioException(
+    requestOptions: options,
+    type: DioExceptionType.cancel,
+    message: 'Authentication session changed',
+  );
 }

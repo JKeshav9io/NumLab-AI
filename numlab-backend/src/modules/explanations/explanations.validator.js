@@ -10,8 +10,8 @@ const MAX_GRAPH_ARRAY_POINTS = 500;
 const MAX_GRAPH_OBJECT_ARRAY_POINTS = 500;
 
 const solverResultSchema = Joi.object({
-  method: Joi.string().trim().required(),
-  status: Joi.string().trim().required(),
+  method: Joi.string().trim().max(100).required(),
+  status: Joi.string().trim().max(40).required(),
   input: Joi.object().unknown(true).optional(),
   iterations: Joi.array().items(Joi.object().unknown(true)).max(MAX_EXPLAIN_ITERATIONS).optional(),
   finalAnswer: Joi.object().unknown(true).required(),

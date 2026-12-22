@@ -169,9 +169,8 @@ void main() {
         final diff = graphData! as DifferentiationGraphData;
         expect(diff.originalPoints.length, 3);
         expect(diff.stencilPoints.length, 2);
-        expect(diff.derivativePoint, isNotNull);
-        expect(diff.derivativePoint!.x, 1.0);
-        expect(diff.derivativePoint!.y, 6.0);
+        expect(diff.derivativePoint, isNull);
+
         expect(diff.derivativeValue, 6.0);
       },
     );

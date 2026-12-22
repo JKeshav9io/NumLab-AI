@@ -4,6 +4,9 @@ import 'package:numlab_frontend/core/storage/secure_storage_service.dart';
 
 class FakeFlutterSecureStorage extends Fake implements FlutterSecureStorage {
   final Map<String, String> store = {};
+  bool failReads = false;
+  bool failWrites = false;
+  bool failDeletes = false;
 
   @override
   Future<void> write({
@@ -16,6 +19,7 @@ class FakeFlutterSecureStorage extends Fake implements FlutterSecureStorage {
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
   }) async {
+    if (failWrites) throw StateError('Storage write unavailable');
     if (value != null) {
       store[key] = value;
     } else {
@@ -33,6 +37,7 @@ class FakeFlutterSecureStorage extends Fake implements FlutterSecureStorage {
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
   }) async {
+    if (failReads) throw StateError('Storage read unavailable');
     return store[key];
   }
 
@@ -46,8 +51,19 @@ class FakeFlutterSecureStorage extends Fake implements FlutterSecureStorage {
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
   }) async {
+    if (failDeletes) throw StateError('Credential deletion unavailable');
     store.remove(key);
   }
+
+  @override
+  Future<void> deleteAll({
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async => store.clear();
 }
 
 /// Models the web plugin's asynchronous first-use AES key initialization.
@@ -129,8 +145,36 @@ void main() {
         refreshToken: 'refresh_456',
       );
 
-      expect(fakeStorage.store['numlab_access_token'], 'access_123');
-      expect(fakeStorage.store['numlab_refresh_token'], 'refresh_456');
+      expect(fakeStorage.store.keys, ['numlab_token_pair']);
+      expect(await storageService.getAccessToken(), 'access_123');
+      expect(await storageService.getRefreshToken(), 'refresh_456');
+    });
+
+    test('a failed rotation leaves the previous pair intact', () async {
+      await storageService.saveTokens(
+        accessToken: 'first',
+        refreshToken: 'second',
+      );
+      fakeStorage.failWrites = true;
+      await expectLater(
+        storageService.saveTokens(accessToken: 'third', refreshToken: 'fourth'),
+        throwsStateError,
+      );
+      expect(await storageService.getAccessToken(), 'first');
+      expect(await storageService.getRefreshToken(), 'second');
+    });
+
+    test('clear removes the pair and any legacy credentials', () async {
+      fakeStorage.store['numlab_access_token'] = 'legacy-access';
+      fakeStorage.store['numlab_refresh_token'] = 'legacy-refresh';
+      await storageService.saveTokens(
+        accessToken: 'rotated',
+        refreshToken: 'new-refresh',
+      );
+      expect(await storageService.getAccessToken(), 'rotated');
+      await storageService.clearTokens();
+      expect(fakeStorage.store, isEmpty);
+      expect(await storageService.getRefreshToken(), isNull);
     });
 
     for (final recovering in [false, true]) {
@@ -182,6 +226,29 @@ void main() {
       expect(await storageService.getAccessToken(), isNull);
       expect(await storageService.getRefreshToken(), isNull);
     });
+
+    for (final deletionFailure in [false, true]) {
+      test(
+        'credential cleanup preserves readable preferences, recovery=$deletionFailure',
+        () async {
+          fakeStorage.store.addAll({
+            'numlab_access_token': 'access',
+            'numlab_refresh_token': 'refresh',
+            SecureStorageServiceImpl.preferencesKey:
+                '{"version":1,"theme":"dark"}',
+          });
+          fakeStorage.failDeletes = deletionFailure;
+          await storageService.clearTokens();
+          expect(fakeStorage.store.keys, [
+            SecureStorageServiceImpl.preferencesKey,
+          ]);
+          expect(
+            fakeStorage.store[SecureStorageServiceImpl.preferencesKey],
+            '{"version":1,"theme":"dark"}',
+          );
+        },
+      );
+    }
 
     test(
       'hasAccessToken returns true only when access token exists and non-empty',

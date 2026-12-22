@@ -27,12 +27,25 @@ final class AuthLoading extends AuthState {
 
 /// State representing an active, authenticated user session.
 final class AuthAuthenticated extends AuthState {
-  const AuthAuthenticated({required this.user});
+  const AuthAuthenticated({
+    required this.user,
+    this.isUpdatingName = false,
+    this.nameUpdateFailure,
+    this.nameUpdateRevision = 0,
+  });
 
   final User user;
+  final bool isUpdatingName;
+  final Failure? nameUpdateFailure;
+  final int nameUpdateRevision;
 
   @override
-  List<Object?> get props => [user];
+  List<Object?> get props => [
+    user,
+    isUpdatingName,
+    nameUpdateFailure,
+    nameUpdateRevision,
+  ];
 }
 
 /// State representing an unauthenticated session (e.g. logged out, revoked, or uninitialized).

@@ -4,6 +4,15 @@ const { prisma } = require('../index');
 const logger = require('../../config/logger');
 const { AppError, errorCodes } = require('../../common/errors');
 
+const profileFields = {
+  id: true,
+  email: true,
+  name: true,
+  emailVerified: true,
+  createdAt: true,
+  lastLoginAt: true,
+};
+
 /**
  * Creates a new user record.
  * @param {Object} data
@@ -11,9 +20,9 @@ const { AppError, errorCodes } = require('../../common/errors');
  * @param {string} data.passwordHash
  * @returns {Promise<Object>} Created user object (excluding sensitive internals)
  */
-async function createUser(data) {
+async function createUser(data, client = prisma) {
   try {
-    const user = await prisma.user.create({
+    const user = await client.user.create({
       data: {
         email: data.email.toLowerCase().trim(),
         passwordHash: data.passwordHash,
@@ -53,9 +62,10 @@ async function findByEmail(email) {
         email: email.toLowerCase().trim(),
         deletedAt: null,
       },
+      select: { ...profileFields, passwordHash: true },
     });
   } catch (error) {
-    logger.error({ err: error, email }, 'Failed to query user by email in database');
+    logger.error({ err: error }, 'Failed to query user by email in database');
     throw new AppError(
       'Failed to query user by email',
       500,
@@ -76,6 +86,7 @@ async function findById(id) {
         id,
         deletedAt: null,
       },
+      select: profileFields,
     });
   } catch (error) {
     logger.error({ err: error, id }, 'Failed to query user by id in database');
@@ -119,9 +130,27 @@ async function softDeleteUser(id) {
   }
 }
 
+/** Updates only the authenticated active user's display name. */
+async function updateName(id, name) {
+  try {
+    return await prisma.user.update({
+      where: { id, deletedAt: null },
+      data: { name },
+      select: profileFields,
+    });
+  } catch (error) {
+    if (error.code === 'P2025') {
+      throw new AppError('User not found', 404, errorCodes.NOT_FOUND);
+    }
+    logger.error({ err: error, id }, 'Failed to update user name');
+    throw new AppError('Failed to update user name', 500, errorCodes.DATABASE_ERROR);
+  }
+}
+
 module.exports = {
   createUser,
   findByEmail,
   findById,
   softDeleteUser,
+  updateName,
 };

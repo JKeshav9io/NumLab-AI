@@ -7,6 +7,17 @@ import 'package:numlab_frontend/features/auth/data/models/token_model.dart';
 import 'package:numlab_frontend/features/auth/data/models/user_model.dart';
 
 class FakeDio extends Fake implements Dio {
+  Future<Response<Map<String, dynamic>>> Function(String, Object?)? onPatch;
+  @override
+  Future<Response<T>> patch<T>(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+    CancelToken? cancelToken,
+    ProgressCallback? onSendProgress,
+    ProgressCallback? onReceiveProgress,
+  }) async => await onPatch!(path, data) as Response<T>;
   Future<Response<dynamic>> Function(
     String path, {
     Object? data,
@@ -72,6 +83,32 @@ class FakeDio extends Fake implements Dio {
 }
 
 void main() {
+  test(
+    'name update uses authenticated client PATCH and parses direct user data',
+    () async {
+      final dio = FakeDio()
+        ..onPatch = (path, data) async {
+          expect(path, ApiConstants.userMePath);
+          expect(data, {'name': "李 O'Neil"});
+          return Response(
+            requestOptions: RequestOptions(path: path),
+            data: {
+              'data': {
+                'id': 'user',
+                'email': 'user@example.com',
+                'name': "李 O'Neil",
+                'createdAt': '2026-01-01T00:00:00Z',
+              },
+            },
+          );
+        };
+      final source = AuthRemoteDataSourceImpl(dio: dio);
+      expect((await source.updateName("李 O'Neil")).displayName, "李 O'Neil");
+      dio.onPatch = (path, _) async =>
+          Response(requestOptions: RequestOptions(path: path));
+      await expectLater(source.updateName('Ada'), throwsFormatException);
+    },
+  );
   late FakeDio fakeDio;
   late AuthRemoteDataSourceImpl dataSource;
 

@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:numlab_frontend/core/theme/app_spacing.dart';
-import 'package:numlab_frontend/core/theme/app_typography.dart';
 import 'package:numlab_frontend/features/solvers/domain/models/models.dart';
+import 'package:numlab_frontend/features/solvers/presentation/widgets/dynamic_form/solver_value_field.dart';
 
-/// Dynamic multi-line input component for 2D numeric matrices (`List<List<num>>`).
-class DynamicMatrixField extends StatefulWidget {
+/// Registry-driven input; keeps the established matrix wire value format.
+class DynamicMatrixField extends StatelessWidget {
   const DynamicMatrixField({
     required this.config,
     required this.value,
     required this.onChanged,
     this.errorText,
+    this.enabled = true,
+    this.lastInput = false,
     super.key,
   });
 
@@ -17,38 +18,10 @@ class DynamicMatrixField extends StatefulWidget {
   final dynamic value;
   final String? errorText;
   final ValueChanged<dynamic> onChanged;
+  final bool enabled;
+  final bool lastInput;
 
-  @override
-  State<DynamicMatrixField> createState() => _DynamicMatrixFieldState();
-}
-
-class _DynamicMatrixFieldState extends State<DynamicMatrixField> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: _formatMatrix(widget.value));
-  }
-
-  @override
-  void didUpdateWidget(covariant DynamicMatrixField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      final formatted = _formatMatrix(widget.value);
-      if (_controller.text != formatted) {
-        _controller.text = formatted;
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  String _formatMatrix(dynamic val) {
+  static String _formatMatrix(dynamic val) {
     if (val is List) {
       return val
           .map((row) => row is List ? row.join(', ') : row.toString())
@@ -57,11 +30,10 @@ class _DynamicMatrixFieldState extends State<DynamicMatrixField> {
     return val?.toString() ?? '';
   }
 
-  void _handleChanged(String rawText) {
+  dynamic _parse(String rawText) {
     final trimmed = rawText.trim();
     if (trimmed.isEmpty) {
-      widget.onChanged(null);
-      return;
+      return null;
     }
 
     var clean = trimmed;
@@ -71,7 +43,7 @@ class _DynamicMatrixFieldState extends State<DynamicMatrixField> {
     }
 
     final rowLines = clean
-        .split(RegExp(r'[\n;]+'))
+        .split(RegExp(r'\]\s*,\s*\[|[\n;]+'))
         .map((s) => s.replaceAll('[', '').replaceAll(']', '').trim())
         .where((s) => s.isNotEmpty);
 
@@ -97,40 +69,25 @@ class _DynamicMatrixFieldState extends State<DynamicMatrixField> {
     }
 
     if (isValid && matrix.isNotEmpty) {
-      widget.onChanged(matrix);
+      return matrix;
     } else {
-      widget.onChanged(rawText);
+      return rawText;
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final isRequired = widget.config.validation.isRequired;
-    final labelText = isRequired
-        ? '${widget.config.label} *'
-        : widget.config.label;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.md),
-      child: TextFormField(
-        key: Key('field_${widget.config.name}'),
-        controller: _controller,
-        minLines: 3,
-        maxLines: 6,
-        keyboardType: TextInputType.multiline,
-        style: AppTypography.codeMono.copyWith(fontSize: 14),
-        decoration: InputDecoration(
-          labelText: labelText,
-          hintText: widget.config.placeholder ?? 'e.g.\n2.0, 1.0\n1.0, 3.0',
-          helperText:
-              widget.config.helperText ??
-              'Enter rows on new lines or separated by semicolons (e.g. 2 1; 1 3)',
-          errorText: widget.errorText,
-          border: const OutlineInputBorder(),
-          alignLabelWithHint: true,
-        ),
-        onChanged: _handleChanged,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SolverValueField(
+    config: config,
+    value: value,
+    onChanged: onChanged,
+    errorText: errorText,
+    enabled: enabled,
+    lastInput: lastInput,
+    parse: _parse,
+    format: _formatMatrix,
+    multiline: true,
+    hint: 'e.g.\n2.0, 1.0\n1.0, 3.0',
+    helper:
+        'Enter rows on new lines or separated by semicolons (e.g. 2 1; 1 3)',
+  );
 }

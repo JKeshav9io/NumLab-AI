@@ -560,13 +560,19 @@ void main() {
         buildDynamicForm(config: config, state: state),
       );
 
-      final submitButton = tester.widget<ElevatedButton>(
-        find.byKey(const Key('solver_submit_button')),
+      final submitButton = tester.widget<FilledButton>(
+        find.descendant(
+          of: find.byKey(const Key('solver_submit_button')),
+          matching: find.byType(FilledButton),
+        ),
       );
       expect(submitButton.onPressed, isNull);
 
       final resetButton = tester.widget<OutlinedButton>(
-        find.byKey(const Key('solver_reset_button')),
+        find.descendant(
+          of: find.byKey(const Key('solver_reset_button')),
+          matching: find.byType(OutlinedButton),
+        ),
       );
       expect(resetButton.onPressed, isNull);
 
@@ -621,11 +627,35 @@ void main() {
       );
 
       expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-      expect(find.text('Calculation Result'), findsOneWidget);
-      expect(find.text('Method: bisection'), findsOneWidget);
-      expect(find.text('Root: 1.5213'), findsOneWidget);
-      expect(find.text('Iterations: 14'), findsOneWidget);
-      expect(find.text('Time: 2 ms'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_card')),
+          matching: find.text('Root found'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_card')),
+          matching: find.text('bisection'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_root')),
+          matching: find.text('1.5213'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_iterations')),
+          matching: find.text('14'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Time: 2 ms'), findsNothing);
     });
   });
 
