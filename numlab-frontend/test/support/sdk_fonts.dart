@@ -10,8 +10,8 @@ Future<void> loadSdkFonts({bool includeWeightVariants = false}) async {
       : Directory('$flutterRoot/bin/cache/artifacts/material_fonts').uri;
   final roboto = FontLoader('Roboto');
   for (final name in [
-    'roboto-regular.ttf',
-    if (includeWeightVariants) ...['roboto-medium.ttf', 'roboto-bold.ttf'],
+    'Roboto-Regular.ttf',
+    if (includeWeightVariants) ...['Roboto-Medium.ttf', 'Roboto-Bold.ttf'],
   ]) {
     roboto.addFont(
       File.fromUri(
@@ -23,7 +23,7 @@ Future<void> loadSdkFonts({bool includeWeightVariants = false}) async {
   final icons = FontLoader('MaterialIcons')
     ..addFont(
       File.fromUri(
-        directory.resolve('materialicons-regular.otf'),
+        directory.resolve('MaterialIcons-Regular.otf'),
       ).readAsBytes().then(ByteData.sublistView),
     );
   await icons.load();

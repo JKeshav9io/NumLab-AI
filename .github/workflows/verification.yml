@@ -1,0 +1,199 @@
+name: Verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: verification-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.10@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317
+        env:
+          POSTGRES_DB: numlab_ci
+          POSTGRES_USER: numlab_ci
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_INITDB_ARGS: --encoding=UTF8
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U numlab_ci -d numlab_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: numlab-backend
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: '22.21.0'
+          cache: npm
+          cache-dependency-path: numlab-backend/package-lock.json
+      - name: Audit locked production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Install locked dependencies
+        run: npm ci --no-audit
+      - name: Check backend syntax and lint
+        run: npm run lint
+      - name: Validate and apply Prisma migrations
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://numlab_ci:fixture@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/numlab_ci
+        run: |
+          npm exec --offline -- prisma validate
+          npm exec --offline -- prisma migrate deploy
+          npm exec --offline -- prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+          npm exec --offline -- prisma generate
+      - name: Run numerical, cache and API integration tests
+        env:
+          NODE_ENV: test
+          PORT: '0'
+          DATABASE_URL: postgresql://numlab_ci:fixture@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/numlab_ci
+          JWT_SECRET: numlab-ci-fixture
+          AI_API_KEY: ci-fixture
+          AI_BASE_URL: https://provider.example.test/v1
+          AI_MODEL: fixture-model
+        run: npm exec --offline -- jest --runInBand --detectOpenHandles
+
+  frontend:
+    name: Flutter verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI_API_BASE_URL: https://api.example.com/api/v1
+    defaults:
+      run:
+        working-directory: numlab-frontend
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.35.3'
+          channel: stable
+          cache: true
+          pub-cache: true
+      - name: Install locked dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Analyze Flutter
+        run: flutter analyze --no-pub --fatal-infos
+      - name: Run Flutter tests
+        run: flutter test --no-pub --concurrency=2
+      - name: Build web release
+        run: flutter build web --release --no-pub --no-wasm-dry-run --dart-define="API_BASE_URL=$CI_API_BASE_URL"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Build and verify Android release with disposable signing
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          flutter config --jdk-dir "$JAVA_HOME"
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home"
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g' 'org.gradle.workers.max=2' \
+            > "$gradle_home/gradle.properties"
+
+          declare -a android_packages=()
+          [[ -d "$ANDROID_HOME/platforms/android-36" ]] || android_packages+=("platforms;android-36")
+          [[ -d "$ANDROID_HOME/ndk/27.0.12077973" ]] || android_packages+=("ndk;27.0.12077973")
+          if (( ${#android_packages[@]} )); then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "${android_packages[@]}"
+          fi
+
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/numlab-signing.XXXXXX")"
+          export NUMLAB_ANDROID_STORE_FILE="$signing_dir/upload.p12"
+          trap 'rm -f -- "$NUMLAB_ANDROID_STORE_FILE"; rmdir -- "$signing_dir"' EXIT
+          export NUMLAB_ANDROID_STORE_PASSWORD="$(openssl rand -hex 24)"
+          export NUMLAB_ANDROID_KEY_PASSWORD="$NUMLAB_ANDROID_STORE_PASSWORD"
+          export NUMLAB_ANDROID_KEY_ALIAS=numlab-ci
+          keytool -genkeypair -storetype PKCS12 -keystore "$NUMLAB_ANDROID_STORE_FILE" \
+            -storepass:env NUMLAB_ANDROID_STORE_PASSWORD -keypass:env NUMLAB_ANDROID_KEY_PASSWORD \
+            -alias "$NUMLAB_ANDROID_KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=NumLab CI only'
+          flutter build appbundle --release --no-pub --dart-define="API_BASE_URL=$CI_API_BASE_URL"
+          jarsigner '-J-Duser.language=en' -verify build/app/outputs/bundle/release/app-release.aab \
+            | grep -Fx 'jar verified.'
+
+  security:
+    name: Flutter dependencies and secret exposure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reject tracked credential files
+        shell: bash
+        run: |
+          paths="$(git ls-files -- ':(icase,glob)**/.env' ':(icase,glob)**/.env.*' \
+            ':(exclude,glob)**/.env.example' ':(icase,glob)**/key.properties' \
+            ':(icase,glob)**/*.jks' ':(icase,glob)**/*.keystore' \
+            ':(icase,glob)**/*.p12' ':(icase,glob)**/*.pfx' ':(icase,glob)**/*.key')"
+          if [[ -n "$paths" ]]; then
+            echo 'A tracked environment file, private key, or signing store is prohibited.'
+            exit 1
+          fi
+      - name: Scan Git history with redacted findings
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" \
+            | sha256sum --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts="-m HEAD" .
+      - name: Audit the Flutter lockfile
+        run: |
+          scanner="$RUNNER_TEMP/osv-scanner"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64 \
+            --output "$scanner"
+          printf '%s  %s\n' 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494 "$scanner" \
+            | sha256sum --check --status
+          chmod +x "$scanner"
+          "$scanner" scan source --lockfile=numlab-frontend/pubspec.lock
+
+  release-gate:
+    name: Release verification
+    if: ${{ always() }}
+    needs: [backend, frontend, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require successful verification
+        env:
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          SECURITY: ${{ needs.security.result }}
+        run: |
+          if [[ "$BACKEND" != success || "$FRONTEND" != success || "$SECURITY" != success ]]; then
+            echo "Verification failed (backend=$BACKEND frontend=$FRONTEND security=$SECURITY)."
+            exit 1
+          fi
