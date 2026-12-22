@@ -120,6 +120,31 @@ void main() {
     expect(execute.calls, 0);
   });
 
+  for (final destination in [
+    AppDestination.profile,
+    AppDestination.history,
+    AppDestination.explore,
+  ]) {
+    testWidgets(
+      'system back from ${destination.label} reveals the same Home page',
+      (tester) async {
+        await launch(tester, state: AuthAuthenticated(user: shellTestUser));
+        final home = tester.element(find.byKey(const Key('home_screen')));
+        await select(tester, destination.label);
+        await select(tester, destination.label);
+        expect(router.router.canPop(), isTrue);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        selected(tester, AppDestination.home);
+        expect(
+          tester.element(find.byKey(const Key('home_screen'))),
+          same(home),
+        );
+        expect(await router.router.routerDelegate.popRoute(), isFalse);
+      },
+    );
+  }
+
   for (final destination in [AppDestination.history, AppDestination.profile]) {
     testWidgets(
       'guest ${destination.label} preserves login destination and restores access',
@@ -233,9 +258,15 @@ void main() {
       expect(bloc.isClosed, isFalse);
       expect(bloc.state.result, same(result));
       expect(execute.calls, 1);
-      // Leaving still disposes the workspace, matching the original route lifetime.
-      router.router.go('/');
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('solver_form_screen')), findsOneWidget);
+      expect(bloc.state.result, same(result));
+      expect(bloc.state.values['equation'], 'x^3-7');
+      expect(execute.calls, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(getUri().path, AppRoutes.home);
       expect(bloc.isClosed, isTrue);
       router.router.go(AppRoutes.workspace('root-finding', 'bisection'));
       await tester.pumpAndSettle();
@@ -273,6 +304,100 @@ void main() {
       selected(tester, AppDestination.home);
     },
   );
+
+  testWidgets('modal routes dismiss before the selected destination', (
+    tester,
+  ) async {
+    await launch(tester, state: AuthAuthenticated(user: shellTestUser));
+    await select(tester, 'Profile');
+    final context = tester.element(find.byKey(const Key('profile_screen')));
+    for (final dialog in [true, false]) {
+      final closed = dialog
+          ? showDialog<void>(
+              context: context,
+              builder: (_) => const AlertDialog(title: Text('Overlay')),
+            )
+          : showModalBottomSheet<void>(
+              context: context,
+              builder: (_) => const Text('Overlay'),
+            );
+      await tester.pumpAndSettle();
+      expect(find.text('Overlay'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await closed;
+      expect(find.text('Overlay'), findsNothing);
+      selected(tester, AppDestination.profile);
+    }
+  });
+
+  testWidgets('Back closes the Home popup before delegating at the root', (
+    tester,
+  ) async {
+    await launch(tester, state: AuthAuthenticated(user: shellTestUser));
+    await tester.tap(find.byKey(const Key('appbar_profile_button')));
+    await tester.pumpAndSettle();
+    final profileAction = find.byKey(const Key('home_profile_open'));
+    expect(profileAction, findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(profileAction, findsNothing);
+    selected(tester, AppDestination.home);
+    expect(await router.router.routerDelegate.popRoute(), isFalse);
+  });
+
+  testWidgets('Back restores the scroll position of the covered Home page', (
+    tester,
+  ) async {
+    await launch(
+      tester,
+      state: AuthAuthenticated(user: shellTestUser),
+      size: const Size(390, 450),
+    );
+    final scrollable = find.descendant(
+      of: find.byKey(const Key('home_scroll_view')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(scrollable, const Offset(0, -220));
+    await tester.pumpAndSettle();
+    final position = tester.state<ScrollableState>(scrollable).position;
+    final offset = position.pixels;
+    expect(offset, greaterThan(0));
+
+    await select(tester, 'Profile');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    selected(tester, AppDestination.home);
+    expect(tester.state<ScrollableState>(scrollable).position, same(position));
+    expect(position.pixels, offset);
+  });
+
+  testWidgets('workspace navigation and form render across viewport widths', (
+    tester,
+  ) async {
+    await launch(
+      tester,
+      location: AppRoutes.workspace('root-finding', 'bisection'),
+    );
+    for (final size in const [
+      Size(360, 800),
+      Size(390, 844),
+      Size(768, 1024),
+      Size(1024, 768),
+      Size(1440, 900),
+      Size(1920, 1080),
+      Size(844, 390),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('solver_form_screen')), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: size.toString());
+    }
+    expect(workspaces, hasLength(1));
+  });
 
   testWidgets(
     'restoration settles without a premature protected-route redirect',

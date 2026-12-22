@@ -85,7 +85,7 @@ Future<void> initDependencies() async {
         secureStorageService: sl<SecureStorageService>(),
         onSessionRevoked: () {
           if (sl.isRegistered<AuthBloc>()) {
-            sl<AuthBloc>().add(const AuthSessionRevoked());
+            sl<AuthBloc>().notifySessionRevoked();
           }
         },
       ),
@@ -128,6 +128,12 @@ Future<void> initDependencies() async {
         logoutAllUseCase: sl<LogoutAllUseCase>(),
         getCurrentUserUseCase: sl<GetCurrentUserUseCase>(),
         updateUserNameUseCase: sl<UpdateUserNameUseCase>(),
+        onSessionChanging: () {
+          sl<Dio>().interceptors
+              .whereType<AuthInterceptor>()
+              .single
+              .invalidateSession();
+        },
         onSessionStarted: () {
           for (final interceptor
               in sl<Dio>().interceptors.whereType<AuthInterceptor>()) {

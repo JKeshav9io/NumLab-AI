@@ -355,11 +355,20 @@ void main() {
         );
         expect(find.byType(SolverResultSummary), findsOneWidget);
         expect(
-          find.textContaining('Method: Bisection Method', findRichText: true),
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('Bisection Method'),
+          ),
           findsOneWidget,
         );
-        expect(find.text('Root'), findsOneWidget);
-        expect(find.text('3.2'), findsOneWidget);
+        expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('3.2'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Execution time: 32 ms'), findsNothing);
       },
     );

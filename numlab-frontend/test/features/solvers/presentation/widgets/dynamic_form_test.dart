@@ -627,10 +627,34 @@ void main() {
       );
 
       expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-      expect(find.text('Numerical result'), findsOneWidget);
-      expect(find.text('Method: bisection'), findsOneWidget);
-      expect(find.text('1.5213'), findsOneWidget);
-      expect(find.text('Iterations: 14'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_card')),
+          matching: find.text('Root found'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_card')),
+          matching: find.text('bisection'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_root')),
+          matching: find.text('1.5213'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_iterations')),
+          matching: find.text('14'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Time: 2 ms'), findsNothing);
     });
   });

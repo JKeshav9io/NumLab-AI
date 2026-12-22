@@ -62,6 +62,15 @@ void main() {
             ),
           ),
           GoRoute(
+            path: '/explore',
+            builder: (context, state) => BlocProvider<AuthBloc>.value(
+              value: auth,
+              child: const HomeScreen(
+                showExplorer: true,
+              ),
+            ),
+          ),
+          GoRoute(
             path: '/workspace/:categoryId',
             builder: (context, state) => Scaffold(
               body: Text('Workspace: ${state.pathParameters['categoryId']}'),

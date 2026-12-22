@@ -103,8 +103,8 @@ class _SolverWorkspaceScreenState extends State<SolverWorkspaceScreen> {
         leading: AppIconButton(
           key: const Key('workspace_back_button'),
           icon: Icons.arrow_back,
-          tooltip: 'Home',
-          onPressed: () => context.go(AppRoutes.home),
+          tooltip: 'Back',
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
       ),
       body: SafeArea(

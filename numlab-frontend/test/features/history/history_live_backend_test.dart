@@ -5,7 +5,6 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:numlab_frontend/core/theme/theme.dart';
 import 'package:numlab_frontend/features/history/data/datasources/history_remote_data_source.dart';
@@ -13,6 +12,8 @@ import 'package:numlab_frontend/features/history/data/repositories/history_repos
 import 'package:numlab_frontend/features/history/domain/usecases/usecases.dart';
 import 'package:numlab_frontend/features/history/presentation/bloc/bloc.dart';
 import 'package:numlab_frontend/features/history/presentation/pages/history_page.dart';
+
+import '../../support/sdk_fonts.dart';
 
 class LiveHttpOverrides extends HttpOverrides {}
 
@@ -134,21 +135,7 @@ void main() {
       3,
       reason: 'The preceding live API test must complete',
     );
-    await tester.runAsync(() async {
-      const directory =
-          'D:/Tools/Flutter/flutter/bin/cache/artifacts/material_fonts';
-      for (final entry in {
-        'Roboto': 'roboto-regular.ttf',
-        'MaterialIcons': 'materialicons-regular.otf',
-      }.entries) {
-        final file = File('$directory/${entry.value}');
-        if (file.existsSync()) {
-          await (FontLoader(
-            entry.key,
-          )..addFont(file.readAsBytes().then(ByteData.sublistView))).load();
-        }
-      }
-    });
+    await tester.runAsync(loadSdkFonts);
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

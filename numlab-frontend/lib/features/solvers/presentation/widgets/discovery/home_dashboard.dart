@@ -28,6 +28,7 @@ class HomeDashboard extends StatefulWidget {
 class _HomeDashboardState extends State<HomeDashboard>
     with WidgetsBindingObserver {
   AuthBloc? _auth;
+  bool _visible = true;
   StreamSubscription<AuthState>? _subscription;
   HistoryBloc? _history;
   AuthState _state = const AuthInitial();
@@ -46,7 +47,11 @@ class _HomeDashboardState extends State<HomeDashboard>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final auth = context.read<AuthBloc>();
-    if (identical(auth, _auth)) return;
+    _visible = ModalRoute.isCurrentOf(context) ?? true;
+    if (identical(auth, _auth)) {
+      if (_visible && _history == null) _accept(auth.state);
+      return;
+    }
     unawaited(_subscription?.cancel());
     _release();
     _auth = auth;
@@ -94,7 +99,10 @@ class _HomeDashboardState extends State<HomeDashboard>
     if (owner != _owner) _release();
     _state = state;
     _owner = owner;
-    if (owner != null && _history == null && sl.isRegistered<HistoryBloc>()) {
+    if (_visible &&
+        owner != null &&
+        _history == null &&
+        sl.isRegistered<HistoryBloc>()) {
       final reader = sl<HistoryBloc>();
       _history = reader;
       _historyFeedback = reader.stream.listen((state) {
@@ -127,7 +135,7 @@ class _HomeDashboardState extends State<HomeDashboard>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (_visible && state == AppLifecycleState.resumed) {
       _history?.add(const HistoryRefreshRequested(force: true));
     }
   }

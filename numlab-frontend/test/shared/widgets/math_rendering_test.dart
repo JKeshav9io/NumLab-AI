@@ -12,9 +12,9 @@ void main() {
     'scientific values retain magnitude and become correct exponents in math',
     () {
       expect(MathExpression.number(1e-25), r'1\times 10^{-25}');
-      expect(SolverFinalAnswerView.formatValue(1e20), 1e20.toString());
-      expect(SolverFinalAnswerView.formatValue(1e308), 1e308.toString());
-      expect(SolverFinalAnswerView.formatValue(1e-25), '1e-25');
+      expect(SolverFinalAnswerView.formatValue(1e20), '1 × 10²⁰');
+      expect(SolverFinalAnswerView.formatValue(1e308), '1 × 10³⁰⁸');
+      expect(SolverFinalAnswerView.formatValue(1e-25), '1 × 10⁻²⁵');
     },
   );
   for (final expression in [

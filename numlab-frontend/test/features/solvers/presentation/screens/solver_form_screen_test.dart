@@ -323,10 +323,28 @@ void main() {
         );
 
         expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-        expect(find.text('Numerical result'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('Root found'),
+          ),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('solver_result_display')), findsOneWidget);
-        expect(find.text('Method: bisection'), findsOneWidget);
-        expect(find.text('2'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('bisection'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
       },
     );
 
@@ -374,7 +392,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('solver_result_card')), findsOneWidget);
-        expect(find.text('2'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_root')),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
       },
     );
   });

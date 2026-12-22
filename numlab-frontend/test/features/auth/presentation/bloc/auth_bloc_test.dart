@@ -763,6 +763,31 @@ void main() {
     });
 
     group('AuthSessionRevoked', () {
+      test('a queued revocation cannot invalidate a new login', () async {
+        final signIn = Completer<Either<Failure, AuthResult>>();
+        mockLoginUseCase.handler = ({required email, required password}) =>
+            signIn.future;
+        final authenticated = expectLater(
+          authBloc.stream,
+          emitsInOrder([
+            const AuthLoading(),
+            isA<AuthAuthenticated>(),
+          ]),
+        );
+        authBloc
+          ..add(
+            const AuthLoginRequested(
+              email: 'student@example.com',
+              password: 'Password123',
+            ),
+          )
+          ..notifySessionRevoked();
+        signIn.complete(Right(AuthResult(user: tUser, tokens: tToken)));
+        await authenticated;
+        expect(mockStorage.clearTokensCallCount, 0);
+        expect(mockStorage.accessToken, tToken.accessToken);
+      });
+
       test(
         'purges credentials and transitions immediately to AuthUnauthenticated',
         () async {

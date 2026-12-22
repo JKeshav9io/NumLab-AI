@@ -15,7 +15,6 @@ class SolverResultSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ResultHeaderCard(
-    key: key,
     result: result,
     showExecutionTime: showExecutionTime,
   );

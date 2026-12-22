@@ -873,7 +873,7 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.text('Root'), findsOneWidget);
+        expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
 
         router.dispose();
         await mockAuthBloc.close();

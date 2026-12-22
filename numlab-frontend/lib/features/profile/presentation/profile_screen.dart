@@ -233,35 +233,29 @@ class _ProfileViewState extends State<_ProfileView> {
   @override
   Widget build(BuildContext context) => BlocBuilder<AuthBloc, AuthState>(
     builder: (context, auth) => BlocBuilder<AuthViewBloc, AuthViewState>(
-      builder: (context, view) => PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) context.go(AppRoutes.home);
-        },
-        child: Scaffold(
-          appBar: AppAppBar(
-            title: 'Profile',
-            leading: AppIconButton(
-              key: const Key('profile_back_button'),
-              tooltip: 'Back to Home',
-              icon: Icons.arrow_back,
-              onPressed: () => context.go(AppRoutes.home),
-            ),
-            actions: [
-              AppIconButton(
-                key: const Key('profile_settings_button'),
-                tooltip: 'Preferences',
-                icon: Icons.settings_outlined,
-                onPressed: auth is AuthLoading || view.pending != null
-                    ? null
-                    : GoRouter.maybeOf(context) == null
-                    ? null
-                    : () => context.push(AppRoutes.preferences),
-              ),
-            ],
+      builder: (context, view) => Scaffold(
+        appBar: AppAppBar(
+          title: 'Profile',
+          leading: AppIconButton(
+            key: const Key('profile_back_button'),
+            tooltip: 'Back to Home',
+            icon: Icons.arrow_back,
+            onPressed: () => Navigator.of(context).maybePop(),
           ),
-          body: SafeArea(child: _body(auth, view)),
+          actions: [
+            AppIconButton(
+              key: const Key('profile_settings_button'),
+              tooltip: 'Preferences',
+              icon: Icons.settings_outlined,
+              onPressed: auth is AuthLoading || view.pending != null
+                  ? null
+                  : GoRouter.maybeOf(context) == null
+                  ? null
+                  : () => context.push(AppRoutes.preferences),
+            ),
+          ],
         ),
+        body: SafeArea(child: _body(auth, view)),
       ),
     ),
   );

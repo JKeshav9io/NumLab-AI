@@ -434,7 +434,7 @@ void main() {
       expect(calls, 1);
       expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
       expect(
-        find.text('Iterations & intermediate values'),
+        find.text('Step-by-step Solution'),
         findsOneWidget,
       );
 
@@ -785,7 +785,13 @@ void main() {
 
         // Idle Explain with AI button is restored for Result B
         expect(find.byKey(const Key('explain_with_ai_button')), findsOneWidget);
-        expect(find.text('Method: Newton-Raphson'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('solver_result_card')),
+            matching: find.text('Newton-Raphson'),
+          ),
+          findsOneWidget,
+        );
       },
     );
 
@@ -796,8 +802,20 @@ void main() {
 
       // Header, method, status, time, iterations chips
       expect(find.byKey(const Key('solver_result_view')), findsOneWidget);
-      expect(find.text('Numerical result'), findsOneWidget);
-      expect(find.text('Method: Bisection Method'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_card')),
+          matching: find.text('Root found'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('solver_result_card')),
+          matching: find.text('Bisection Method'),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const Key('workspace_numerical_status')),
         findsOneWidget,
@@ -808,7 +826,7 @@ void main() {
       // Root callout and iterations table
       expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
       expect(
-        find.text('Iterations & intermediate values'),
+        find.text('Step-by-step Solution'),
         findsOneWidget,
       );
 
@@ -973,11 +991,11 @@ void main() {
         );
         expect(find.byKey(const Key('solver_chart_view')), findsOneWidget);
         expect(
-          find.text('Iterations & intermediate values'),
+          find.text('Step-by-step Solution'),
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('solver_final_answer_section')),
+          find.byKey(const Key('solver_result_value')),
           findsOneWidget,
         );
         expect(find.text('• Example solver warning'), findsOneWidget);

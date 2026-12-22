@@ -491,7 +491,7 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.text('Root'), findsOneWidget);
+        expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
         expect(solveCount, 1);
 
         // 2. Navigate to Profile
@@ -544,7 +544,7 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.text('Root'), findsOneWidget);
+        expect(find.byKey(const Key('solver_result_root')), findsOneWidget);
         expect(solveCount, 2);
 
         appRouter.dispose();

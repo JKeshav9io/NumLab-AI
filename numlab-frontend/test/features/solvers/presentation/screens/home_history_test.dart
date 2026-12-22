@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
@@ -22,6 +21,7 @@ import 'package:numlab_frontend/features/solvers/presentation/screens/home_scree
 import 'package:numlab_frontend/injection_container.dart';
 
 import '../../../../support/phase_six_support.dart';
+import '../../../../support/sdk_fonts.dart';
 import '../../../profile/presentation/bloc/preferences_bloc_test.dart';
 
 class _Detail extends Fake implements GetHistoryRunByIdUseCase {}
@@ -39,21 +39,7 @@ PaginatedHistory result([int count = 7]) => PaginatedHistory(
 );
 
 void main() {
-  setUpAll(() async {
-    const directory =
-        'D:/Tools/Flutter/flutter/bin/cache/artifacts/material_fonts';
-    for (final entry in {
-      'Roboto': 'roboto-regular.ttf',
-      'MaterialIcons': 'materialicons-regular.otf',
-    }.entries) {
-      final file = File('$directory/${entry.value}');
-      if (file.existsSync()) {
-        await (FontLoader(
-          entry.key,
-        )..addFont(file.readAsBytes().then(ByteData.sublistView))).load();
-      }
-    }
-  });
+  setUpAll(loadSdkFonts);
   late PhaseSixAuthSource auth;
   late PhaseSixHistoryUseCase reads;
   late List<HistoryBloc> owners;
@@ -206,6 +192,11 @@ void main() {
                 : const HomeScreen(),
           ),
           GoRoute(
+            path: '/explore',
+            builder: (context, state) =>
+                const Scaffold(body: Text('Explorer destination')),
+          ),
+          GoRoute(
             path: '/history',
             builder: (context, state) =>
                 const Scaffold(body: Text('History destination')),
@@ -239,7 +230,7 @@ void main() {
           ? '/profile'
           : action == 'See All' || action == 'home_history_button'
           ? '/history'
-          : '/?view=explore';
+          : '/explore';
       expect(router.routeInformationProvider.value.uri.toString(), destination);
     });
   }

@@ -145,8 +145,36 @@ void main() {
         refreshToken: 'refresh_456',
       );
 
-      expect(fakeStorage.store['numlab_access_token'], 'access_123');
-      expect(fakeStorage.store['numlab_refresh_token'], 'refresh_456');
+      expect(fakeStorage.store.keys, ['numlab_token_pair']);
+      expect(await storageService.getAccessToken(), 'access_123');
+      expect(await storageService.getRefreshToken(), 'refresh_456');
+    });
+
+    test('a failed rotation leaves the previous pair intact', () async {
+      await storageService.saveTokens(
+        accessToken: 'first',
+        refreshToken: 'second',
+      );
+      fakeStorage.failWrites = true;
+      await expectLater(
+        storageService.saveTokens(accessToken: 'third', refreshToken: 'fourth'),
+        throwsStateError,
+      );
+      expect(await storageService.getAccessToken(), 'first');
+      expect(await storageService.getRefreshToken(), 'second');
+    });
+
+    test('clear removes the pair and any legacy credentials', () async {
+      fakeStorage.store['numlab_access_token'] = 'legacy-access';
+      fakeStorage.store['numlab_refresh_token'] = 'legacy-refresh';
+      await storageService.saveTokens(
+        accessToken: 'rotated',
+        refreshToken: 'new-refresh',
+      );
+      expect(await storageService.getAccessToken(), 'rotated');
+      await storageService.clearTokens();
+      expect(fakeStorage.store, isEmpty);
+      expect(await storageService.getRefreshToken(), isNull);
     });
 
     for (final recovering in [false, true]) {

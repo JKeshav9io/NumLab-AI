@@ -47,6 +47,37 @@ void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
   group('ApiConstants Configuration & Target Resolution', () {
+    test('release endpoints use a credential-free, versioned HTTPS URL', () {
+      expect(
+        ApiConstants.validateReleaseBaseUrl('https://api.example.test/api/v1/'),
+        'https://api.example.test/api/v1',
+      );
+    });
+
+    for (final endpoint in [
+      '',
+      'http://api.example.test/api/v1',
+      'https://api.example.test',
+      'https://user:secret@api.example.test/api/v1',
+      'https://api.example.test/api/v1?token=secret',
+      'https://api.example.test/api/v1#secret',
+      'https://localhost/api/v1',
+      'https://10.0.2.2/api/v1',
+    ]) {
+      test('release rejects invalid endpoint case ${endpoint.hashCode}', () {
+        expect(
+          () => ApiConstants.validateReleaseBaseUrl(endpoint),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              isNot(contains('secret')),
+            ),
+          ),
+        );
+      });
+    }
+
     test('defines the backend port and version prefix', () {
       expect(ApiConstants.defaultPort, equals(3000));
       expect(ApiConstants.apiPrefix, equals('/api/v1'));

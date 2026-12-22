@@ -274,7 +274,8 @@ void main() {
     (tester) async {
       await boot(tester);
       expect(find.byKey(const Key('home_screen')), findsOneWidget);
-      await tap(tester, 'category_tile_root-finding');
+      await tap(tester, 'home_explore_button');
+      await tap(tester, 'discovery_method_bisection');
       expect(find.byKey(const Key('solver_workspace_screen')), findsOneWidget);
       await solve(tester);
       await tap(tester, 'explain_with_ai_button');
@@ -397,8 +398,11 @@ void main() {
       expect(find.text('Stale result'), findsNothing);
       await solve(tester);
       await tap(tester, 'explain_with_ai_button');
-      await tester.tap(find.byIcon(Icons.arrow_back).first);
-      await flush(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('solver_form_screen')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('home_screen')), findsOneWidget);
       await solve(tester);
       await tap(tester, 'explain_with_ai_button');

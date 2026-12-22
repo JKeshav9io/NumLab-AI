@@ -25,6 +25,7 @@ import 'package:numlab_frontend/presentation/shell/app_shell.dart';
 import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 import '../../../../support/phase_six_support.dart';
+import '../../../../support/sdk_fonts.dart';
 import '../../../profile/presentation/bloc/preferences_bloc_test.dart';
 
 class _Detail extends Fake implements GetHistoryRunByIdUseCase {}
@@ -49,21 +50,7 @@ PaginatedHistory _result({String id = 'recent-one', int count = 1}) =>
     );
 
 void main() {
-  setUpAll(() async {
-    const directory =
-        'D:/Tools/Flutter/flutter/bin/cache/artifacts/material_fonts';
-    for (final entry in {
-      'Roboto': 'roboto-regular.ttf',
-      'MaterialIcons': 'materialicons-regular.otf',
-    }.entries) {
-      final file = File('$directory/${entry.value}');
-      if (file.existsSync()) {
-        await (FontLoader(
-          entry.key,
-        )..addFont(file.readAsBytes().then(ByteData.sublistView))).load();
-      }
-    }
-  });
+  setUpAll(loadSdkFonts);
   late PhaseSixAuthSource auth;
   late PhaseSixHistoryUseCase reads;
   late List<HistoryBloc> owners;
@@ -111,6 +98,12 @@ void main() {
           path: '/',
           builder: (context, state) => HomeScreen(
             showExplorer: state.uri.queryParameters['view'] == 'explore',
+          ),
+        ),
+        GoRoute(
+          path: '/explore',
+          builder: (context, state) => const HomeScreen(
+            showExplorer: true,
           ),
         ),
         GoRoute(

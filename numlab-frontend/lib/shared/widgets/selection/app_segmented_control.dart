@@ -29,6 +29,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                   AppDimensions.focusBorder * 2)
               .clamp(AppDimensions.touchTarget, double.infinity);
       if (expanded && constraints.hasBoundedWidth) {
+        const padding = EdgeInsets.all(AppSpacing.compact);
         var segmentWidth = AppDimensions.touchTarget;
         for (final segment in segments) {
           final label = segment.label;
@@ -41,7 +42,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
               textDirection: Directionality.of(context),
               textScaler: MediaQuery.textScalerOf(context),
             )..layout();
-            final width = painter.width + AppSpacing.lg;
+            final width = painter.width.ceilToDouble() + padding.horizontal;
             if (width > segmentWidth) segmentWidth = width;
             painter.dispose();
           }
@@ -74,7 +75,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                         ? null
                         : ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxWidth: segmentWidth - AppSpacing.lg,
+                              maxWidth: segmentWidth - padding.horizontal,
                             ),
                             child: segment.label,
                           ),
@@ -86,6 +87,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                   ? null
                   : (values) => onChanged!(values.single),
               style: ButtonStyle(
+                padding: const WidgetStatePropertyAll(padding),
                 animationDuration: AppMotion.duration(
                   context,
                   AppMotion.selection,

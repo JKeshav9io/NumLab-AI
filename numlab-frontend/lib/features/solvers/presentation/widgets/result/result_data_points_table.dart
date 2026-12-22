@@ -1,4 +1,3 @@
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -20,7 +19,7 @@ class DataPointsTable extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = <Map<dynamic, dynamic>>[
       for (final iteration in iterations)
-        if (iteration is Map) Map<dynamic, dynamic>.from(iteration),
+        if (iteration is Map) iteration,
     ];
     if (rows.isEmpty) return const SizedBox.shrink();
     final interpolation =
@@ -109,8 +108,7 @@ class DataPointsTable extends StatelessWidget {
     }
     final point = row?['point'];
     if ((column == 'x' || column == 'y') && point is Map) {
-      final pointMap = Map<dynamic, dynamic>.from(point);
-      return ResultNumberFormatter.format(pointMap[column]);
+      return ResultNumberFormatter.format(point[column]);
     }
     if (row == null || !row.containsKey(column) || row[column] == null) {
       return '—';

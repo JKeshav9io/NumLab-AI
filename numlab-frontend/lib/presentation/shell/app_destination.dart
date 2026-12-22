@@ -25,7 +25,8 @@ enum AppDestination {
     if (path == '/') {
       return uri.queryParameters['view'] == 'explore' ? explore : home;
     }
-    if (path.startsWith('${AppRoutes.workspacePrefix}/') ||
+    if (path == AppRoutes.explorer ||
+        path.startsWith('${AppRoutes.workspacePrefix}/') ||
         path.startsWith('${AppRoutes.solverPrefix}/')) {
       return explore;
     }

@@ -347,6 +347,12 @@ void main() {
             ),
           ),
           GoRoute(
+            path: AppRoutes.explorer,
+            builder: (context, state) => const HomeScreen(
+              showExplorer: true,
+            ),
+          ),
+          GoRoute(
             path: '${AppRoutes.workspacePrefix}/:categoryId',
             builder: (context, state) {
               final categoryId = state.pathParameters['categoryId'] ?? '';

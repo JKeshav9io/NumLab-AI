@@ -1,5 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:numlab_frontend/core/error/failures.dart';
@@ -15,6 +16,25 @@ import '../../../../support/solver_ui_support.dart';
 import '../../../../support/workspace_test_support.dart';
 
 void main() {
+  testWidgets('Results tab fits its label on one line at 360 px', (
+    tester,
+  ) async {
+    final harness = WorkspaceHarness();
+    addTearDown(() => harness.dispose(tester));
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await harness.mount(tester);
+
+    final label = tester.renderObject<RenderParagraph>(find.text('Results'));
+    expect(
+      label.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 7),
+      ),
+      hasLength(1),
+    );
+  });
+
   testWidgets('automatic Results selection stays visible at 3x text', (
     tester,
   ) async {

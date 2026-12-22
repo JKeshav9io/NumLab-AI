@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:numlab_frontend/core/error/failures.dart';
@@ -15,23 +14,10 @@ import 'package:numlab_frontend/features/profile/presentation/profile_screen.dar
 import 'package:numlab_frontend/shared/widgets/widgets.dart';
 
 import '../../support/phase_six_support.dart';
+import '../../support/sdk_fonts.dart';
 
 void main() {
-  setUpAll(() async {
-    const directory =
-        'D:/Tools/Flutter/flutter/bin/cache/artifacts/material_fonts';
-    for (final entry in {
-      'Roboto': 'roboto-regular.ttf',
-      'MaterialIcons': 'materialicons-regular.otf',
-    }.entries) {
-      final file = File('$directory/${entry.value}');
-      if (file.existsSync()) {
-        await (FontLoader(
-          entry.key,
-        )..addFont(file.readAsBytes().then(ByteData.sublistView))).load();
-      }
-    }
-  });
+  setUpAll(loadSdkFonts);
 
   for (final dark in [false, true]) {
     testWidgets('wave paints visibly with safe text contrast dark=$dark', (

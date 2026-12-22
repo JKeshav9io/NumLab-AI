@@ -19,6 +19,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     required LogoutAllUseCase logoutAllUseCase,
     required GetCurrentUserUseCase getCurrentUserUseCase,
     UpdateUserNameUseCase? updateUserNameUseCase,
+    void Function()? onSessionChanging,
     void Function()? onSessionStarted,
   }) : _secureStorageService = secureStorageService,
        _loginUseCase = loginUseCase,
@@ -28,6 +29,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
        _logoutAllUseCase = logoutAllUseCase,
        _getCurrentUserUseCase = getCurrentUserUseCase,
        _updateUserNameUseCase = updateUserNameUseCase,
+       _onSessionChanging = onSessionChanging,
        _onSessionStarted = onSessionStarted,
        super(const AuthInitial()) {
     on<AuthInitializeRequested>(_onInitializeRequested);
@@ -49,13 +51,19 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
   final LogoutAllUseCase _logoutAllUseCase;
   final GetCurrentUserUseCase _getCurrentUserUseCase;
   final UpdateUserNameUseCase? _updateUserNameUseCase;
+  final void Function()? _onSessionChanging;
   final void Function()? _onSessionStarted;
 
   Future<Either<Failure, User>>? _inFlightCurrentUserFuture;
   int _sessionGeneration = 0;
   int _profileRevision = 0;
 
+  void notifySessionRevoked() {
+    add(AuthSessionRevoked(clearedGeneration: _sessionGeneration));
+  }
+
   void _invalidateSession() {
+    _onSessionChanging?.call();
     _sessionGeneration++;
     _profileRevision++;
     _inFlightCurrentUserFuture = null;
@@ -179,6 +187,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     }
 
     if (!_owns(generation, emit)) return;
+    _onSessionChanging?.call();
     await _secureStorageService.clearTokens();
     if (!_owns(generation, emit)) return;
     emit(const AuthUnauthenticated());
@@ -197,6 +206,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     await _logoutAllUseCase(accessToken: accessToken);
 
     if (!_owns(generation, emit)) return;
+    _onSessionChanging?.call();
     await _secureStorageService.clearTokens();
     if (!_owns(generation, emit)) return;
     emit(const AuthUnauthenticated());
@@ -281,6 +291,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
 
   Future<bool> _saveTokens(Token tokens, Emitter<AuthState> emit) async {
     try {
+      _onSessionChanging?.call();
       await _secureStorageService.saveTokens(
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
@@ -298,9 +309,13 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthSessionRevoked event,
     Emitter<AuthState> emit,
   ) async {
+    final clearedGeneration = event.clearedGeneration;
+    if (clearedGeneration != null && clearedGeneration != _sessionGeneration) {
+      return;
+    }
     _invalidateSession();
     final generation = _sessionGeneration;
-    await _secureStorageService.clearTokens();
+    if (clearedGeneration == null) await _secureStorageService.clearTokens();
     if (!_owns(generation, emit)) return;
     emit(const AuthUnauthenticated());
   }

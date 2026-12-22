@@ -26,38 +26,58 @@ class SolverWorkspaceViews extends StatelessWidget {
       listener: (context, state) => context.read<WorkspaceViewBloc>().add(
         WorkspaceResultChanged(available: state.result != null),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.md,
-              AppSpacing.sm,
-              AppSpacing.md,
-              AppSpacing.sm,
-            ),
-            child: WorkspaceTabs(),
-          ),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                BlocBuilder<WorkspaceViewBloc, WorkspaceViewState>(
-                  builder: (context, state) => _RetainedView(
-                    visible: state.selected == WorkspaceView.input,
-                    child: input,
-                  ),
+      child: BlocSelector<WorkspaceViewBloc, WorkspaceViewState, bool>(
+        selector: (state) => state.selected == WorkspaceView.input,
+        builder: (context, onInput) => PopScope(
+          canPop: onInput,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && !onInput) {
+              context.read<WorkspaceViewBloc>().add(
+                const WorkspaceViewSelected(WorkspaceView.input),
+              );
+            }
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                  AppSpacing.md,
+                  AppSpacing.sm,
                 ),
-                BlocSelector<SolverFormBloc, SolverFormState, SolverResult?>(
-                  selector: (state) => state.result,
-                  builder: (context, result) => result == null
-                      ? const _EmptyResult()
-                      : _CompletedViews(key: ObjectKey(result), result: result),
+                child: WorkspaceTabs(),
+              ),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    BlocBuilder<WorkspaceViewBloc, WorkspaceViewState>(
+                      builder: (context, state) => _RetainedView(
+                        visible: state.selected == WorkspaceView.input,
+                        child: input,
+                      ),
+                    ),
+                    BlocSelector<
+                      SolverFormBloc,
+                      SolverFormState,
+                      SolverResult?
+                    >(
+                      selector: (state) => state.result,
+                      builder: (context, result) => result == null
+                          ? const _EmptyResult()
+                          : _CompletedViews(
+                              key: ObjectKey(result),
+                              result: result,
+                            ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     ),
   );

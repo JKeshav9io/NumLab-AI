@@ -124,7 +124,14 @@ class _ExplanationTextRenderer {
           ),
         );
       }
-      final source = _math[int.parse(match[1]!)];
+      final index = int.tryParse(match[1]!);
+      if (index == null || index >= _math.length) {
+        // Markdown can decode a literal entity into a placeholder-shaped span.
+        spans.add(const TextSpan(text: 'Equation unavailable.'));
+        cursor = match.end;
+        continue;
+      }
+      final source = _math[index];
       final delimiters = source.startsWith(r'$$')
           ? (r'$$', r'$$')
           : source.startsWith(r'\[')

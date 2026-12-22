@@ -102,6 +102,15 @@ void main() {
     expect(result.toPlainText(), endsWith('\n\nLast paragraph.'));
   });
 
+  testWidgets('renders unknown decoded math placeholders safely', (tester) async {
+    final result = await render(
+      tester,
+      'Before &#57344;math999&#57345; after.',
+    );
+    expect(result.toPlainText(), 'Before Equation unavailable. after.');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('renders fenced code literally', (tester) async {
     final result = await render(
       tester,

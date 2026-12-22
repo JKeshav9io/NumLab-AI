@@ -82,7 +82,8 @@ class _AppActionMenuState extends State<AppActionMenu> {
       widget.dismissOnChange?.addListener(_changed);
       _changed();
     }
-    if (!identical(oldWidget.dismissOn, widget.dismissOn)) {
+    // A controller can return equal stream wrappers on successive reads.
+    if (oldWidget.dismissOn != widget.dismissOn) {
       unawaited(_subscription?.cancel());
       _generation++;
       _dismiss();

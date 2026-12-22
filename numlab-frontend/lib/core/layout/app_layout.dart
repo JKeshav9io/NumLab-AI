@@ -2,6 +2,5 @@
 abstract final class AppLayout {
   static const double navigationBreakpoint = 900;
   static const double contentWidth = 1200;
-  static const double dashboardColumnsBreakpoint = 720;
   static const double railWidth = 104;
 }
