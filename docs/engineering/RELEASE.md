@@ -95,18 +95,14 @@ include `pubspec.lock`.
    trusted release environment through the documented signing variables.
    Keep shell tracing disabled when handling credentials. Record artifact
    checksums, the expected Android upload certificate fingerprint, and the
-   deployed configuration version without recording credential values.
+   deployed configuration version without recording credential values. Package
+   the web and Android artifacts with the release profile described below.
 
    ```sh
    # From numlab-backend
    npm ci --include=dev --no-audit
    npm audit --omit=dev --audit-level=high
    npm exec --offline -- prisma generate
-
-   # From numlab-frontend, with API_BASE_URL and Android signing configured
-   flutter pub get --enforce-lockfile
-   flutter build web --release --no-pub --dart-define="API_BASE_URL=$API_BASE_URL"
-   flutter build appbundle --release --no-pub --dart-define="API_BASE_URL=$API_BASE_URL"
    ```
 
 4. After release approval, use a single authorized migration runner with the
@@ -133,6 +129,51 @@ include `pubspec.lock`.
    server errors, readiness, database saturation and provider spend during
    rollout. The two opt-in Flutter history tests, live-provider checks, and
    native device checks require a separate environment.
+
+## Verify workflow artifacts
+
+Download artifacts from the run whose full SHA and successful gate you
+verified. The backend artifact is a source archive with locked dependencies
+and migrations represented by the repository manifests. Install dependencies
+and generate the Prisma client on the target platform. The Flutter artifact
+contains web and Android outputs built against `https://api.example.com/api/v1`
+with a disposable Android signer.
+
+```sh
+for target in backend frontend; do
+  gh run download "$VERIFICATION_RUN_ID" --repo "$RELEASE_REPO" \
+    --name "numlab-$target-fixture-$RELEASE_SHA" --dir "verified-$target" || exit 1
+  bash .github/scripts/release-artifacts.sh verify "$target" fixture "$RELEASE_SHA" \
+    "verified-$target" || exit 1
+done
+```
+
+The script uses Bash, GNU tar and coreutils. Frontend packaging also uses
+Flutter, JDK signing tools and OpenSSL. Verification checks `BUILD_INFO` and the exact
+directory inventory, then recomputes SHA-256 for metadata and each payload. Record the successful run URL and manifest with the release
+record. Generate each package in a new output directory.
+
+Frontend packaging extracts the requested commit into a clean temporary
+directory, enforces `pubspec.lock`, and builds web and Android once there.
+Any existing Flutter output in the release checkout is outside that build.
+The fixture profile generates its own disposable signer and uses the fixture
+API endpoint. Each fixture run generates a new certificate and signed bundle.
+
+For release packaging, use the authorized runner and export the approved
+`API_BASE_URL` and `NUMLAB_ANDROID_RELEASE_CERTIFICATE`. The latter is a path
+to the approved public Android upload certificate obtained independently of
+the build or bundle. Supply `NUMLAB_ANDROID_STORE_FILE`,
+`NUMLAB_ANDROID_STORE_PASSWORD`, `NUMLAB_ANDROID_KEY_ALIAS`, and
+`NUMLAB_ANDROID_KEY_PASSWORD` through the release signing environment. The
+packager rejects the disposable fixture signer and requires the signed bundle
+to match the approved certificate. Use the same independently obtained public
+certificate when verifying a release package.
+
+```sh
+bash .github/scripts/release-artifacts.sh package backend release "$RELEASE_SHA" "$BACKEND_OUTPUT"
+bash .github/scripts/release-artifacts.sh package frontend release "$RELEASE_SHA" "$FRONTEND_OUTPUT"
+bash .github/scripts/release-artifacts.sh verify frontend release "$RELEASE_SHA" "$FRONTEND_OUTPUT"
+```
 
 ## Rollback
 
