@@ -2,44 +2,40 @@
 
 ## Disposable PostgreSQL rehearsal
 
-Use Node 22.21, OpenSSL, and PostgreSQL 17 client and server binaries on
-`PATH`. Run as a local user who can initialize a temporary cluster. On
-Windows, use OpenSSL from Git for Windows and the PostgreSQL `bin` directory.
-The rehearsal starts a new loopback-only PostgreSQL instance with independent
-credentials and a temporary CA. It accepts no database URL or existing cluster.
+Use Node 22.21, npm, Git, tar, OpenSSL, and PostgreSQL 17 client and server
+binaries on PATH. Run as a local user who can initialize a temporary
+cluster. On Windows, use OpenSSL from Git for Windows and the PostgreSQL
+bin directory.
 
-The historical comparison is `fab08cc11aa8bf1a4999c1b186d6c60153f89fb0`,
-the revision immediately before the last two baseline migrations. Build it
-in a temporary directory. The rehearsal runs its Express app on loopback
-because its historical launcher binds to all interfaces. The archived source
-imports three packages that its manifest omitted. Install the exact versions
-below in the temporary copy. This reconstructs a testable historical app
-without modifying its source. The original archive cannot start unmodified.
+The rehearsal accepts no source directory, database URL, or existing cluster.
+It creates a loopback-only PostgreSQL fixture with generated credentials and
+a temporary CA. Before writes it checks the connected server's address,
+port, role, database, TLS state, and data directory against the fixture.
+
+It extracts `fab08cc11aa8bf1a4999c1b186d6c60153f89fb0`, the revision before
+the last two baseline migrations, from a Git archive with a verified commit
+ID. It installs the historical dependencies in the temporary tree, adding
+the exact versions of three dependencies omitted by the old manifest. The
+historical process receives a controlled environment and its PostgreSQL
+connection is restricted to the disposable listener. Source downloads and
+dependency installation may require npm registry access.
 
 ```sh
-PRIOR_SHA=fab08cc11aa8bf1a4999c1b186d6c60153f89fb0
-prior_dir=$(mktemp -d) || exit 1
-git archive --format=tar --output="$prior_dir/prior.tar" "$PRIOR_SHA" numlab-backend || exit 1
-tar -xf "$prior_dir/prior.tar" -C "$prior_dir" || exit 1
-(
-  cd "$prior_dir/numlab-backend" || exit 1
-  npm install --save-exact --no-audit @prisma/adapter-pg@7.10.0 bcrypt@6.0.0 compression@1.8.2 &&
-    npm exec --offline -- prisma generate --config prisma7.config.ts
-) || exit 1
-(
-  cd numlab-backend || exit 1
-  npm ci --include=dev --no-audit && npm exec --offline -- prisma generate
-) || exit 1
-node numlab-backend/tools/rehearse-recovery.cjs "$prior_dir/numlab-backend"
+(cd numlab-backend && npm ci --include=dev --no-audit && npm exec --offline -- prisma generate) || exit 1
+node numlab-backend/tools/rehearse-recovery.cjs
 ```
 
-The script checks clean migration and drift, verifies TLS rejection and
-acceptance, exercises the history and refresh-session backfills, checks
-SQL-only indexes, and compares restored application rows and migration
-history with the pre-upgrade state. It verifies the current and historical
-API through a loopback HTTPS proxy. On failure, review the retained fixture
-diagnostics before removing its generated directory. Fixture timings do not
-establish a target recovery time objective.
+Run the tests without starting PostgreSQL with
+`node --test numlab-backend/tools/rehearse-recovery.test.cjs`.
+
+The rehearsal checks fresh migrations and drift, TLS acceptance and
+rejection, the history and refresh-session backfills, SQL-only indexes,
+and preservation of seeded rows and relationships through upgrade. It
+verifies the archive digest and independently restores the pre-upgrade
+rows and migration history before exercising the historical API. Startup
+failure checks the exact fixture server and stops it if it started. On
+failure, inspect retained local diagnostics before removing the generated
+directory. Fixture timings do not establish a target recovery time objective.
 
 ## Target recovery prerequisites
 
