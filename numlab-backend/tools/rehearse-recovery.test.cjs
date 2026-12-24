@@ -137,14 +137,16 @@ test('database restore verification and both historical API checks are independe
   assert.deepEqual(steps, ['restore', 'prepare', 'app-only', 'restored-app']);
 });
 
-test('audit documents link to the dedicated guide and keep OPS-01 target recovery open', () => {
-  const tracker = fs.readFileSync(path.join(root, 'docs/engineering/AUDIT_TRACKER.md'), 'utf8');
-  const summary = fs.readFileSync(path.join(root, 'AUDIT_AND_REMEDIATION_STATUS.md'), 'utf8');
-  const trackerRow = tracker.split(/\r?\n/).find((line) => line.startsWith('| OPS-01 |'));
-  const summaryRow = summary.split(/\r?\n/).find((line) => line.startsWith('| OPS-01 |'));
-  assert.match(trackerRow, /\| P \|.*\]\(RECOVERY\.md\).*target backup, restore/);
-  assert.match(summaryRow, /\| P \|.*Target backup, restore and rollback/);
-  assert.match(summary, /\]\(docs\/engineering\/RECOVERY\.md\)/);
+test('recovery guide separates the disposable rehearsal from target recovery prerequisites', () => {
+  const guide = fs.readFileSync(path.join(root, 'docs/engineering/RECOVERY.md'), 'utf8');
+  const [rehearsal, target] = guide.split(/^## Target recovery prerequisites\s*$/m);
+  assert.ok(target, 'Missing target recovery prerequisites');
+  assert.match(rehearsal, /^## Disposable PostgreSQL rehearsal$/m);
+  assert.match(rehearsal, /^node numlab-backend\/tools\/rehearse-recovery\.cjs$/m);
+  assert.match(target, /Hash the archive/);
+  assert.match(target, /restoring into a separate empty\s+database/);
+  assert.match(target, /app-only rollback/);
+  assert.match(target, /reconcile later writes/);
 });
 
 test('historical dependency preparation can fail after independent restore verification', async () => {
