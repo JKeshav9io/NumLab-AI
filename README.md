@@ -29,12 +29,12 @@ NumLab AI/
 - **Data Validation**: `joi`
 - **PDF Generation**: `pdfkit`
 - **Logging & Utilities**: `pino`, `pino-pretty`, `uuid`, `dotenv`
-- **Testing**: `jest`, `supertest`
+- **Testing**: `jest`
 
 ### Frontend
 - **Framework & Language**: Flutter SDK `^3.35.3`, Dart SDK `^3.9.2`
 - **State Management**: `flutter_bloc` (Strictly pure event-driven BLoC)
-- **Networking**: `dio` (with `QueuedInterceptor` for silent JWT rotation)
+- **Networking**: `dio` with shared silent JWT refresh and one retry per request
 - **Routing**: `go_router` (with reactive authentication guards)
 - **Persistence**: `flutter_secure_storage`
 - **Dependency Injection**: `get_it`
@@ -47,7 +47,7 @@ NumLab AI/
 ## Getting Started
 
 ### Prerequisites
-- **Node.js**: v18 or higher
+- **Node.js** 22.21.0, matching the release verification workflow.
 - **PostgreSQL**: PostgreSQL database instance (e.g. Neon)
 - **Flutter SDK**: Flutter 3.35+ / Dart 3.9+
 
@@ -62,7 +62,7 @@ NumLab AI/
 
 2. Install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 
 3. Configure environment variables (see [Environment Variables](#environment-variables)):
@@ -70,8 +70,9 @@ NumLab AI/
    cp .env.example .env
    ```
 
-4. Run database migrations:
+4. Generate Prisma Client and apply migrations to your development database:
    ```bash
+   npx prisma generate --config ./prisma7.config.ts
    npm run db:migrate
    ```
 
@@ -80,15 +81,13 @@ NumLab AI/
      ```bash
      npm run dev
      ```
-   - **Production mode**:
-     ```bash
-     npm start
-     ```
+   - For production startup, see the [backend runtime guide](numlab-backend/README.md#production-runtime).
 
-6. Run backend tests:
-   ```bash
-   npm test
-   ```
+6. Set `DATABASE_URL` to a disposable, migrated PostgreSQL database in a
+   separate shell. Follow the [backend test setup](numlab-backend/README.md#testing)
+   to verify the target without displaying credentials before running `npm test`.
+   Integration tests must use a dedicated test database because they write and
+   delete data.
 
 ---
 
@@ -101,7 +100,7 @@ NumLab AI/
 
 2. Fetch Flutter packages:
    ```bash
-   flutter pub get
+   flutter pub get --enforce-lockfile
    ```
 
 3. Run static analysis:
@@ -129,22 +128,32 @@ NumLab AI/
 ## Environment Variables
 
 ### Backend Configuration
-Backend configuration variables are managed in `numlab-backend/.env`. Refer to [`numlab-backend/.env.example`](numlab-backend/.env.example) for required configuration keys:
+Use `numlab-backend/.env` for local development. Inject production settings
+through the process environment. See the [backend runtime configuration](numlab-backend/README.md#production-runtime).
 
-- `PORT`: HTTP server port (default `3000`).
-- `DATABASE_URL`: PostgreSQL connection string with SSL mode.
-- `JWT_SECRET`: Secret key for signing access tokens.
-- `JWT_EXPIRES_IN`: Access token duration.
+- `PORT`: Required listener port. The local example uses `3000`.
+- `DATABASE_URL`: Production PostgreSQL URL with credentials and `sslmode=verify-full`.
+- `JWT_SECRET`: Generated secret used to sign access and refresh JWTs.
+- `JWT_EXPIRES_IN`: Refresh lifetime, default `7d` with a production maximum of 30 days. Access JWTs last up to 15 minutes.
 - `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL`: OpenAI-compatible API parameters for pedagogical explanations.
-- `STORAGE_BUCKET`, `STORAGE_REGION`: Storage bucket settings for generated PDF reports.
+
+The API generates and streams PDF reports from saved runs.
 
 *(Never commit active `.env` files to source control).*
 
 ### Frontend Configuration
-The frontend targets `http://192.168.1.36:3000/api/v1` on physical Android devices (e.g. Pixel 8 Pro over wireless debugging), `http://10.0.2.2:3000/api/v1` on Android emulators, and `http://localhost:3000/api/v1` on iOS simulators, web, and desktop by default. Custom endpoints can be passed at compile/run time via `--dart-define=API_BASE_URL=<url>` or `--dart-define-from-file=.env`.
+The Android emulator defaults to `http://10.0.2.2:3000/api/v1`. Web,
+desktop, and the iOS simulator use `http://localhost:3000/api/v1`. On a
+physical Android device, use the host computer's current LAN address or
+USB forwarding. Pass the endpoint at compile time and fully relaunch after
+changing it. Release builds require an explicit HTTPS URL. See
+[backend connectivity and device setup](numlab-frontend/README.md#backend-connectivity--ports).
 
 ---
 
 ## Branching & Development Workflow
 
 All contributions follow a structured feature branch workflow. Development occurs on dedicated branches (e.g. `feature/<name>`, `chore/<name>`, `fix/<name>`) created off `main` and merged into `main` using `--no-ff` merge commits to preserve a clean, traceable history graph.
+
+The [verification, release and rollback guide](docs/engineering/RELEASE.md)
+describes the required CI checks, manual production release and recovery steps.

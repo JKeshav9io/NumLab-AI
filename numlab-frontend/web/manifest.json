@@ -1,11 +1,11 @@
 {
-    "name": "numlab_frontend",
-    "short_name": "numlab_frontend",
+    "name": "NumLab AI",
+    "short_name": "NumLab AI",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Solve numerical methods problems, explore step-by-step results, and save lab reports with NumLab AI.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

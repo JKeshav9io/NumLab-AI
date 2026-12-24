@@ -76,13 +76,20 @@ jobs:
           AI_BASE_URL: https://provider.example.test/v1
           AI_MODEL: fixture-model
         run: npm exec --offline -- jest --runInBand --detectOpenHandles
+      - name: Package and verify backend fixture source
+        working-directory: .
+        run: bash .github/scripts/release-artifacts.sh package backend fixture "$GITHUB_SHA" "$RUNNER_TEMP/numlab-backend"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: numlab-backend-fixture-${{ github.sha }}
+          path: ${{ runner.temp }}/numlab-backend/
+          if-no-files-found: error
+          compression-level: 0
 
   frontend:
     name: Flutter verification
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    env:
-      CI_API_BASE_URL: https://api.example.com/api/v1
     defaults:
       run:
         working-directory: numlab-frontend
@@ -96,18 +103,19 @@ jobs:
           channel: stable
           cache: true
           pub-cache: true
+      - name: Check untouched source before Flutter build
+        run: git diff HEAD --quiet --
       - name: Install locked dependencies
         run: flutter pub get --enforce-lockfile
       - name: Analyze Flutter
         run: flutter analyze --no-pub --fatal-infos
       - name: Run Flutter tests
         run: flutter test --no-pub --concurrency=2
-      - name: Build web release
-        run: flutter build web --release --no-pub --no-wasm-dry-run --dart-define="API_BASE_URL=$CI_API_BASE_URL"
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - name: Build and verify Android release with disposable signing
+      - name: Build, sign, and verify fixture artifacts
+        working-directory: .
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -124,19 +132,13 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "${android_packages[@]}"
           fi
 
-          signing_dir="$(mktemp -d "$RUNNER_TEMP/numlab-signing.XXXXXX")"
-          export NUMLAB_ANDROID_STORE_FILE="$signing_dir/upload.p12"
-          trap 'rm -f -- "$NUMLAB_ANDROID_STORE_FILE"; rmdir -- "$signing_dir"' EXIT
-          export NUMLAB_ANDROID_STORE_PASSWORD="$(openssl rand -hex 24)"
-          export NUMLAB_ANDROID_KEY_PASSWORD="$NUMLAB_ANDROID_STORE_PASSWORD"
-          export NUMLAB_ANDROID_KEY_ALIAS=numlab-ci
-          keytool -genkeypair -storetype PKCS12 -keystore "$NUMLAB_ANDROID_STORE_FILE" \
-            -storepass:env NUMLAB_ANDROID_STORE_PASSWORD -keypass:env NUMLAB_ANDROID_KEY_PASSWORD \
-            -alias "$NUMLAB_ANDROID_KEY_ALIAS" \
-            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=NumLab CI only'
-          flutter build appbundle --release --no-pub --dart-define="API_BASE_URL=$CI_API_BASE_URL"
-          jarsigner '-J-Duser.language=en' -verify build/app/outputs/bundle/release/app-release.aab \
-            | grep -Fx 'jar verified.'
+          bash .github/scripts/release-artifacts.sh package frontend fixture "$GITHUB_SHA" "$RUNNER_TEMP/numlab-frontend"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: numlab-frontend-fixture-${{ github.sha }}
+          path: ${{ runner.temp }}/numlab-frontend/
+          if-no-files-found: error
+          compression-level: 0
 
   security:
     name: Flutter dependencies and secret exposure
